@@ -16,7 +16,7 @@ const BACC_SPOTS = [
 ];
 
 const SEAT_COLORS = ['#f5c542', '#38bdf8'];
-const SPEED_MS = { slow: 850, normal: 480, fast: 200 };
+const SPEED_MS = { slow: 620, normal: 280, fast: 120 };
 
 function chipColorForAmount(amt) {
   if (amt >= 5000) return '#18181b';
@@ -63,7 +63,7 @@ function baccaratCardVal(rank) {
   return parseInt(rank, 10) || 0;
 }
 
-export function mountMultiplayerStage(container, host, initialRoom, { createTierCrestEl, onExit }) {
+export function mountMultiplayerStage(container, host, initialRoom, { createTierCrestEl, realtime = null, onExit }) {
   let room = initialRoom;
   let pollTimer = null;
   let dealTimers = [];
@@ -74,6 +74,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
 
   let myDraftBaccBets = { ...(room?.state?.[`${room.viewerSeat}Seat`]?.bets || {}) };
   let myDraftBjBet = Number(room?.state?.[`${room.viewerSeat}Seat`]?.bet || 0);
+  let optimisticMyReady = null; // null | boolean
   let lastAnimatedDealSeq = room?.state?.lastDeal?.roundNumber || 0;
   let baccAnimEpoch = 0;
   let baccLastRoundKey = '';
@@ -83,6 +84,15 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
   let betDirty = false;
   let betSyncTimer = null;
   let betSyncEpoch = 0;
+  let betSyncInFlight = false;
+
+  // Direct Supabase Realtime Broadcast WebSocket for <50ms peer sync
+  let rtSocket = null;
+  let rtHeartbeat = null;
+  let rtReconnect = null;
+  let rtReady = false;
+  let rtRef = 1;
+  const rtTopic = `realtime:vp-mp-${room.id}`;
 
   // Blackjack progressive animation tracking
   let bjAnimEpoch = 0;
@@ -115,6 +125,137 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     dealTimers = [];
   }
 
+  function sendRealtime(event, payload) {
+    if (!rtSocket || rtSocket.readyState !== 1 || !rtReady) return;
+    try {
+      rtSocket.send(
+        JSON.stringify({
+          topic: rtTopic,
+          event: 'broadcast',
+          payload: { type: 'broadcast', event, payload },
+          ref: String(rtRef++),
+        })
+      );
+    } catch {
+      // ignore transient ws error
+    }
+  }
+
+  function closeRealtime() {
+    rtReady = false;
+    if (rtHeartbeat) {
+      clearInterval(rtHeartbeat);
+      rtHeartbeat = null;
+    }
+    if (rtReconnect) {
+      clearTimeout(rtReconnect);
+      rtReconnect = null;
+    }
+    if (rtSocket) {
+      try {
+        rtSocket.onclose = null;
+        rtSocket.onmessage = null;
+        rtSocket.onerror = null;
+        rtSocket.close();
+      } catch {
+        // ignore
+      }
+      rtSocket = null;
+    }
+  }
+
+  function connectRealtime() {
+    if (unmounted || !realtime?.url || !realtime?.anonKey || typeof WebSocket === 'undefined') return;
+    closeRealtime();
+    try {
+      const wsUrl =
+        realtime.url.replace(/^http/i, 'ws').replace(/\/+$/, '') +
+        `/realtime/v1/websocket?apikey=${encodeURIComponent(realtime.anonKey)}&vsn=1.0.0`;
+      const ws = new WebSocket(wsUrl);
+      rtSocket = ws;
+
+      ws.onopen = () => {
+        if (unmounted || rtSocket !== ws) return;
+        ws.send(
+          JSON.stringify({
+            topic: rtTopic,
+            event: 'phx_join',
+            payload: { config: { broadcast: { self: false, ack: false } } },
+            ref: String(rtRef++),
+          })
+        );
+        rtHeartbeat = setInterval(() => {
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', payload: {}, ref: String(rtRef++) }));
+          }
+        }, 25000);
+      };
+
+      ws.onmessage = (evt) => {
+        if (unmounted || rtSocket !== ws) return;
+        try {
+          const msg = JSON.parse(evt.data);
+          if (msg.topic === rtTopic && msg.event === 'phx_reply' && msg.payload?.status === 'ok') {
+            rtReady = true;
+            if (room.status === 'active' && Number(room.state?.seq || 0) <= 1) {
+              sendRealtime('room_state', { room });
+            }
+            return;
+          }
+          if (msg.topic === rtTopic && msg.event === 'broadcast') {
+            const ev = msg.payload?.event;
+            const data = msg.payload?.payload;
+            if (!data) return;
+            if (ev === 'draft_bets' && data.seat && data.seat !== room.viewerSeat) {
+              const targetKey = `${data.seat}Seat`;
+              if (!room.state) room.state = {};
+              if (room.gameId === 'golden-baccarat') {
+                if (room.state.phase === 'result') room.state.phase = 'betting';
+                room.state[targetKey] = {
+                  ...(room.state[targetKey] || {}),
+                  bets: data.bets || {},
+                  ready: Boolean(data.ready),
+                };
+              } else if (room.gameId === 'royal-blackjack') {
+                if (room.state.phase === 'betting' || room.state.phase === 'settled') {
+                  room.state[targetKey] = {
+                    ...(room.state[targetKey] || {}),
+                    bet: Number(data.bet || 0),
+                    ready: Boolean(data.ready),
+                  };
+                }
+              }
+              renderRoom();
+            } else if (ev === 'room_state' && data.room) {
+              const syncedRoom = {
+                ...data.room,
+                viewerSeat: room.viewerSeat,
+              };
+              if (actionsInFlight === 0 && isRoomNewer(syncedRoom, room)) {
+                applyServerRoom(syncedRoom);
+              }
+            }
+          }
+        } catch {
+          // ignore malformed broadcast packet
+        }
+      };
+
+      ws.onclose = () => {
+        rtReady = false;
+        if (rtHeartbeat) {
+          clearInterval(rtHeartbeat);
+          rtHeartbeat = null;
+        }
+        if (!unmounted && room.status !== 'ended' && room.status !== 'declined') {
+          rtReconnect = setTimeout(connectRealtime, 2000);
+        }
+      };
+    } catch {
+      rtReady = false;
+    }
+  }
+
   function cancelBetSync() {
     betSyncEpoch += 1;
     if (betSyncTimer) {
@@ -123,13 +264,30 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     }
   }
 
+  function broadcastMyDraft(extraReady = null) {
+    const myKey = `${room.viewerSeat}Seat`;
+    const isReady = extraReady !== null ? extraReady : optimisticMyReady !== null ? optimisticMyReady : Boolean(room.state?.[myKey]?.ready);
+    if (room.gameId === 'golden-baccarat') {
+      sendRealtime('draft_bets', { seat: room.viewerSeat, bets: myDraftBaccBets, ready: isReady });
+    } else {
+      sendRealtime('draft_bets', { seat: room.viewerSeat, bet: myDraftBjBet, ready: isReady });
+    }
+  }
+
   function scheduleBetSync(buildPayload) {
     betDirty = true;
+    broadcastMyDraft(false);
     cancelBetSync();
     const mySyncEpoch = betSyncEpoch;
+    const delayMs = rtReady ? 220 : 120;
     betSyncTimer = setTimeout(async () => {
       betSyncTimer = null;
       if (unmounted || room.status !== 'active' || mySyncEpoch !== betSyncEpoch) return;
+      if (betSyncInFlight || actionsInFlight > 0) {
+        scheduleBetSync(buildPayload);
+        return;
+      }
+      betSyncInFlight = true;
       actionsInFlight += 1;
       try {
         const res = await host._apiFetch(`/api/multiplayer/room/${encodeURIComponent(room.id)}/action`, {
@@ -143,9 +301,10 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       } catch {
         // ignore transient background bet sync errors
       } finally {
+        betSyncInFlight = false;
         actionsInFlight = Math.max(0, actionsInFlight - 1);
       }
-    }, 80);
+    }, delayMs);
   }
 
   function isRoomNewer(nextRoom, curRoom) {
@@ -193,11 +352,56 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
 
   function renderSeatsBar() {
     const drawSeat = (el, player, seatObj, seatKey, seatIndex) => {
-      el.textContent = '';
       const isMe = room.viewerSeat === seatKey;
       const isTurn =
         room.gameId === 'royal-blackjack' && room.state?.phase === 'playing' && room.state?.turn === seatKey;
+      const effectiveReady = isMe && optimisticMyReady !== null ? optimisticMyReady : Boolean(seatObj?.ready);
 
+      const st = room.state || {};
+      let tagText = 'BETTING';
+      let tagClass = '';
+      if (room.status === 'pending') {
+        tagText = seatKey === 'host' ? 'Host' : 'Invited';
+      } else if (room.status === 'ended' || room.status === 'declined') {
+        tagText = room.endedBy === player.id ? 'Left' : 'Ended';
+      } else if (dealingAnim || bjAnimating) {
+        tagText = 'DEALING';
+      } else if (room.gameId === 'royal-blackjack' && (st.phase === 'playing' || st.phase === 'settled')) {
+        if (seatObj?.outcome === 'bust' || seatObj?.score?.total > 21) {
+          tagText = 'BUSTED';
+          tagClass = 'bust';
+        } else if (seatObj?.outcome === 'blackjack') {
+          tagText = 'BLACKJACK';
+          tagClass = 'ready';
+        } else if (seatObj?.outcome === '21' || seatObj?.score?.total === 21) {
+          tagText = '21!';
+          tagClass = 'ready';
+        } else if (st.phase === 'settled' && seatObj?.outcome) {
+          tagText = seatObj.outcome.replace('_', ' ').toUpperCase();
+          if (seatObj.outcome === 'win') tagClass = 'ready';
+        } else if (seatObj?.done) {
+          tagText = 'STOOD';
+          tagClass = 'ready';
+        } else if (isTurn) {
+          tagText = 'YOUR TURN';
+          tagClass = 'live';
+        } else {
+          tagText = 'WAITING';
+        }
+      } else if (isTurn) {
+        tagText = 'YOUR TURN';
+        tagClass = 'live';
+      } else if (effectiveReady) {
+        tagText = 'READY ✓';
+        tagClass = 'ready';
+      }
+
+      const liveBal = typeof player.balance === 'number' ? player.balance : isMe ? host.getBalance() : 0;
+      const renderKey = `${player.id}:${player.vip.id}:${liveBal}:${isMe ? 1 : 0}:${isTurn ? 1 : 0}:${tagText}:${tagClass}`;
+      if (el.dataset.renderKey === renderKey) return;
+      el.dataset.renderKey = renderKey;
+
+      el.textContent = '';
       const color = SEAT_COLORS[seatIndex];
       el.className = `mp-player-pill${isMe ? ' is-me' : ''}${isTurn ? ' active-turn' : ''}`;
       el.style.borderLeft = `4px solid ${color}`;
@@ -206,49 +410,11 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       const meta = document.createElement('div');
       meta.style.flex = '1';
       meta.style.minWidth = '0';
-      const liveBal = typeof player.balance === 'number' ? player.balance : isMe ? host.getBalance() : 0;
       meta.innerHTML = `<div class="mp-p-name">${player.displayName}${isMe ? ' (You)' : ''}</div><div class="muted tabular" style="font-size:0.75rem;">${formatPP(liveBal)} · ${player.vip.name}</div>`;
 
       const tag = document.createElement('span');
-      tag.className = 'mp-seat-tag';
-      const st = room.state || {};
-      if (room.status === 'pending') {
-        tag.textContent = seatKey === 'host' ? 'Host' : 'Invited';
-      } else if (room.status === 'ended' || room.status === 'declined') {
-        tag.textContent = room.endedBy === player.id ? 'Left' : 'Ended';
-      } else if (dealingAnim || bjAnimating) {
-        tag.textContent = 'DEALING';
-      } else if (room.gameId === 'royal-blackjack' && (st.phase === 'playing' || st.phase === 'settled')) {
-        if (seatObj?.outcome === 'bust' || seatObj?.score?.total > 21) {
-          tag.textContent = 'BUSTED';
-          tag.classList.add('bust');
-        } else if (seatObj?.outcome === 'blackjack') {
-          tag.textContent = 'BLACKJACK';
-          tag.classList.add('ready');
-        } else if (seatObj?.outcome === '21' || seatObj?.score?.total === 21) {
-          tag.textContent = '21!';
-          tag.classList.add('ready');
-        } else if (st.phase === 'settled' && seatObj?.outcome) {
-          tag.textContent = seatObj.outcome.replace('_', ' ').toUpperCase();
-          if (seatObj.outcome === 'win') tag.classList.add('ready');
-        } else if (seatObj?.done) {
-          tag.textContent = 'STOOD';
-          tag.classList.add('ready');
-        } else if (isTurn) {
-          tag.textContent = 'YOUR TURN';
-          tag.classList.add('live');
-        } else {
-          tag.textContent = 'WAITING';
-        }
-      } else if (isTurn) {
-        tag.textContent = 'YOUR TURN';
-        tag.classList.add('live');
-      } else if (seatObj?.ready) {
-        tag.textContent = 'READY ✓';
-        tag.classList.add('ready');
-      } else {
-        tag.textContent = 'BETTING';
-      }
+      tag.className = `mp-seat-tag${tagClass ? ` ${tagClass}` : ''}`;
+      tag.textContent = tagText;
       el.append(meta, tag);
     };
     drawSeat(hostCard, room.host, room.state?.hostSeat, 'host', 0);
@@ -270,11 +436,15 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
         else host.applySnapshot(res.snapshot);
       }
       if (res.room && !unmounted) {
+        optimisticMyReady = null;
+        sendRealtime('room_state', { room: res.room });
         applyServerRoom(res.room, { force: true });
       }
       return res;
     } catch (err) {
+      optimisticMyReady = null;
       if (!quiet) host.toast(err.message, true);
+      if (!unmounted) renderRoom();
       return null;
     } finally {
       actionsInFlight = Math.max(0, actionsInFlight - 1);
@@ -611,20 +781,24 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
   async function handleBaccaratReady() {
     if (dealingAnim || actionBusy || room.status !== 'active') return;
     const myKey = `${room.viewerSeat}Seat`;
-    const isReady = Boolean(room.state?.[myKey]?.ready);
+    const isReady = optimisticMyReady !== null ? optimisticMyReady : Boolean(room.state?.[myKey]?.ready);
     if (!isReady && baccStake(myDraftBaccBets) < 10) {
       host.toast('Tap the felt spots to stack coins first!', true);
       return;
     }
+    const nextReady = !isReady;
+    optimisticMyReady = nextReady;
     actionBusy = true;
-    const ui = ensureBaccaratDom();
-    ui.readyBtn.disabled = true;
-    ui.readyBtn.textContent = isReady ? 'UNREADYING...' : 'LOCKING READY...';
+    broadcastMyDraft(nextReady);
+    renderSeatsBar();
+    renderBaccarat();
     try {
-      await sendAction({ type: 'place_bet', bets: { ...myDraftBaccBets }, ready: !isReady }, { holdSnapshot: true });
+      await sendAction({ type: 'place_bet', bets: { ...myDraftBaccBets }, ready: nextReady }, { holdSnapshot: true });
     } finally {
+      optimisticMyReady = null;
       actionBusy = false;
       if (!unmounted && room.status === 'active' && room.gameId === 'golden-baccarat') {
+        renderSeatsBar();
         renderBaccarat();
       }
     }
@@ -758,8 +932,9 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     const otherKey = myKey === 'hostSeat' ? 'guestSeat' : 'hostSeat';
     const mySeat = st[myKey] || { bets: {}, lastBets: null, ready: false };
     const otherSeat = st[otherKey] || { bets: {}, ready: false };
+    const myReady = optimisticMyReady !== null ? optimisticMyReady : Boolean(mySeat.ready);
 
-    const myShownBets = mySeat.ready ? mySeat.bets || {} : myDraftBaccBets;
+    const myShownBets = myReady && !betDirty ? mySeat.bets || {} : myDraftBaccBets;
     const hostBets = room.viewerSeat === 'host' ? myShownBets : otherSeat.bets || {};
     const guestBets = room.viewerSeat === 'guest' ? myShownBets : otherSeat.bets || {};
 
@@ -777,19 +952,19 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     }
 
     const myTotal = baccStake(myShownBets);
-    ui.rebetBtn.disabled = dealingAnim || actionBusy || mySeat.ready || !mySeat.lastBets;
-    ui.dblBtn.disabled = dealingAnim || actionBusy || mySeat.ready || myTotal <= 0;
-    ui.clrBtn.disabled = dealingAnim || actionBusy || mySeat.ready || myTotal === 0;
+    ui.rebetBtn.disabled = dealingAnim || myReady || !mySeat.lastBets;
+    ui.dblBtn.disabled = dealingAnim || myReady || myTotal <= 0;
+    ui.clrBtn.disabled = dealingAnim || myReady || myTotal === 0;
 
     if (dealingAnim) {
       ui.readyBtn.disabled = true;
       ui.readyBtn.textContent = 'DEALING...';
-    } else if (mySeat.ready) {
-      ui.readyBtn.disabled = actionBusy;
+    } else if (myReady) {
+      ui.readyBtn.disabled = actionBusy && Boolean(otherSeat.ready);
       ui.readyBtn.className = 'btn btn-outline btn-lg';
-      ui.readyBtn.textContent = 'WAITING PARTNER... (Unready)';
+      ui.readyBtn.textContent = otherSeat.ready ? '★ BOTH READY — DEALING!' : 'WAITING PARTNER... (Unready)';
     } else {
-      ui.readyBtn.disabled = actionBusy || myTotal < 10;
+      ui.readyBtn.disabled = myTotal < 10;
       ui.readyBtn.className = 'btn btn-gold btn-lg';
       ui.readyBtn.textContent = 'READY / DEAL (Enter)';
     }
@@ -1046,20 +1221,25 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     if (actionBusy || bjAnimating || room.status !== 'active') return;
     const st = room.state || {};
     const mySeat = st[`${room.viewerSeat}Seat`] || {};
-    const isReady = st.phase === 'betting' && Boolean(mySeat.ready);
+    const isReady =
+      st.phase === 'betting' && (optimisticMyReady !== null ? optimisticMyReady : Boolean(mySeat.ready));
     if (!isReady && myDraftBjBet < 10) {
       host.toast('Tap your Betting Circle below your hand to stack coins first!', true);
       return;
     }
+    const nextReady = !isReady;
+    optimisticMyReady = nextReady;
     actionBusy = true;
-    const ui = ensureBlackjackDom();
-    ui.readyBtn.disabled = true;
-    ui.readyBtn.textContent = isReady ? 'UNREADYING...' : 'LOCKING READY...';
+    broadcastMyDraft(nextReady);
+    renderSeatsBar();
+    renderBlackjackControls();
     try {
-      await sendAction({ type: 'bet', bet: myDraftBjBet, ready: !isReady });
+      await sendAction({ type: 'bet', bet: myDraftBjBet, ready: nextReady });
     } finally {
+      optimisticMyReady = null;
       actionBusy = false;
       if (!unmounted && room.status === 'active' && room.gameId === 'royal-blackjack') {
+        renderSeatsBar();
         renderBlackjackControls();
       }
     }
@@ -1070,6 +1250,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     const st = room.state || {};
     const phase = st.phase || 'betting';
     const mySeat = st[`${room.viewerSeat}Seat`] || {};
+    const otherSeat = st[room.viewerSeat === 'host' ? 'guestSeat' : 'hostSeat'] || {};
 
     const showBetControls = phase === 'betting' || phase === 'settled';
     const showPlayControls = phase === 'playing';
@@ -1079,19 +1260,20 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     ui.playActions.classList.toggle('hidden', !showPlayControls);
 
     if (showBetControls) {
-      const locked = phase === 'betting' && Boolean(mySeat.ready);
-      ui.rebetBtn.disabled = actionBusy || bjAnimating || locked || !mySeat.lastBet;
-      ui.dblBetBtn.disabled = actionBusy || bjAnimating || locked || myDraftBjBet <= 0;
-      ui.clrBtn.disabled = actionBusy || bjAnimating || locked || myDraftBjBet === 0;
+      const myReady = optimisticMyReady !== null ? optimisticMyReady : Boolean(mySeat.ready);
+      const locked = phase === 'betting' && myReady;
+      ui.rebetBtn.disabled = bjAnimating || locked || !mySeat.lastBet;
+      ui.dblBetBtn.disabled = bjAnimating || locked || myDraftBjBet <= 0;
+      ui.clrBtn.disabled = bjAnimating || locked || myDraftBjBet === 0;
       if (bjAnimating) {
         ui.readyBtn.disabled = true;
         ui.readyBtn.textContent = 'DEALING...';
       } else if (locked) {
-        ui.readyBtn.disabled = actionBusy;
+        ui.readyBtn.disabled = actionBusy && Boolean(otherSeat.ready);
         ui.readyBtn.className = 'btn btn-outline btn-lg';
-        ui.readyBtn.textContent = 'WAITING PARTNER... (Unready)';
+        ui.readyBtn.textContent = otherSeat.ready ? '★ BOTH READY — DEALING!' : 'WAITING PARTNER... (Unready)';
       } else {
-        ui.readyBtn.disabled = actionBusy || myDraftBjBet < 10;
+        ui.readyBtn.disabled = myDraftBjBet < 10;
         ui.readyBtn.className = 'btn btn-gold btn-lg';
         ui.readyBtn.textContent = 'READY / DEAL (Enter)';
       }
@@ -1382,17 +1564,20 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       const st = room.state || {};
       const activePoll =
         st.phase === 'playing' || st.hostSeat?.ready || st.guestSeat?.ready || room.status === 'pending';
-      pollTimer = setTimeout(pollLoop, activePoll ? 260 : 550);
+      const delay = rtReady ? (activePoll ? 1100 : 1800) : activePoll ? 420 : 650;
+      pollTimer = setTimeout(pollLoop, delay);
     }
   }
 
+  connectRealtime();
   renderRoom();
-  pollTimer = setTimeout(pollLoop, 260);
+  pollTimer = setTimeout(pollLoop, rtReady ? 1200 : 420);
 
   return {
     getRoom: () => room,
     cleanup: () => {
       unmounted = true;
+      closeRealtime();
       stopPolling();
       clearTimers();
       cancelBetSync();

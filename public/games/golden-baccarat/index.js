@@ -15,7 +15,7 @@ const SPOTS = [
   { id: 'bPair', title: 'B PAIR', odds: '11 : 1', color: '#fde68a' },
 ];
 
-const SPEED_MS = { slow: 850, normal: 480, fast: 200 };
+const SPEED_MS = { slow: 620, normal: 280, fast: 120 };
 
 function chipColorForAmount(amt) {
   if (amt >= 5000) return '#18181b';

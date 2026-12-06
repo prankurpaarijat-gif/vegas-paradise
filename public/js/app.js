@@ -62,6 +62,7 @@ const state = {
   friendsData: { friends: [], incomingRequests: [], outgoingRequests: [], multiplayerInvites: [], outgoingInvites: [], activeRooms: [] },
   authenticated: false,
   storageMode: 'local',
+  realtime: null,
   donateTarget: null,
   inviteTarget: null,
   activeView: 'lobby',
@@ -152,6 +153,9 @@ function applyStatePayload(payload) {
   }
   if (payload.storageMode) {
     state.storageMode = payload.storageMode;
+  }
+  if (payload.realtime !== undefined) {
+    state.realtime = payload.realtime;
   }
   if (payload.profile) {
     setSnapshot({
@@ -418,6 +422,7 @@ function openMultiplayerRoom(room) {
   apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
   const mp = mountMultiplayerStage(mountEl, gameHost, room, {
     createTierCrestEl,
+    realtime: state.realtime,
     onExit: async (destView = 'friends') => {
       const st = mp.getRoom().status;
       await cleanupActiveStageSession({ notifyServer: st === 'active' || st === 'pending' });

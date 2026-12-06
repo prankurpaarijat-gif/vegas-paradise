@@ -157,6 +157,10 @@ export function createHandler({
   } else {
     mode = mode || (store instanceof SupabaseStore ? 'cloud' : 'local');
   }
+  const realtimePublic =
+    mode === 'cloud' && store?.url && store?.anonKey
+      ? { url: store.url, anonKey: store.anonKey }
+      : null;
 
   async function resolveUserId(req, allowGuestFallback = true) {
     const authHdr = req.headers?.authorization || '';
@@ -243,6 +247,7 @@ export function createHandler({
         return sendJson(res, 201, {
           ok: true,
           storageMode: mode,
+          realtime: realtimePublic,
           token: result.token,
           ...result.snapshot,
           vipTiers: VIP_TIERS,
@@ -259,6 +264,7 @@ export function createHandler({
         return sendJson(res, 200, {
           ok: true,
           storageMode: mode,
+          realtime: realtimePublic,
           token: result.token,
           ...result.snapshot,
           vipTiers: VIP_TIERS,
@@ -274,6 +280,7 @@ export function createHandler({
             ok: true,
             authenticated,
             storageMode: mode,
+            realtime: realtimePublic,
             ...snapshot,
             vipTiers: VIP_TIERS,
             games: registry.list(),
@@ -284,6 +291,7 @@ export function createHandler({
               ok: true,
               authenticated: false,
               storageMode: mode,
+              realtime: realtimePublic,
               profile: null,
               vipTiers: VIP_TIERS,
               games: registry.list(),
