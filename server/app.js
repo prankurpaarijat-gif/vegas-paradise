@@ -454,12 +454,21 @@ export function createHandler({
       const mpActionMatch = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)\/action$/);
       if (method === 'POST' && mpActionMatch) {
         const body = await readJsonBody(req);
-        const room = await store.getMultiplayerRoom(userId, mpActionMatch[1]);
-        const game = requirePlayable(room.gameId);
-        const outcome =
-          room.gameId === 'golden-baccarat'
-            ? await handleBaccaratRoomAction({ room, userId, body, game, store, baccaratEngine })
-            : await handleBlackjackRoomAction({ room, userId, body, game, store });
+        let outcome = null;
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            const room = await store.getMultiplayerRoom(userId, mpActionMatch[1]);
+            const game = requirePlayable(room.gameId);
+            outcome =
+              room.gameId === 'golden-baccarat'
+                ? await handleBaccaratRoomAction({ room, userId, body, game, store, baccaratEngine })
+                : await handleBlackjackRoomAction({ room, userId, body, game, store });
+            break;
+          } catch (err) {
+            if (err?.code === 'ROOM_CONFLICT' && attempt < 2) continue;
+            throw err;
+          }
+        }
         return sendJson(res, 200, { ok: true, ...outcome });
       }
 

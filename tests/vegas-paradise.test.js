@@ -667,102 +667,53 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   assert.equal(spdRes.status, 200);
   assert.equal(spdRes.json().room.state.dealSpeed, 'slow');
 
-  let dealWithPeel = null;
-  for (let round = 0; round < 10; round += 1) {
-    if (round > 0) {
-      await invokeHandler(handleRequest, {
-        method: 'POST',
-        url: `/api/multiplayer/room/${baccRoomId}/action`,
-        token: aliceToken,
-        body: { type: 'new_round' },
-      });
-    }
-    const hBet = await invokeHandler(handleRequest, {
-      method: 'POST',
-      url: `/api/multiplayer/room/${baccRoomId}/action`,
-      token: aliceToken,
-      body: { type: 'place_bet', bets: { player: 20 }, ready: true },
-    });
-    assert.equal(hBet.status, 200);
-    assert.equal(hBet.json().room.state.phase, 'betting');
-
-    const gBet = await invokeHandler(handleRequest, {
-      method: 'POST',
-      url: `/api/multiplayer/room/${baccRoomId}/action`,
-      token: bobToken,
-      body: { type: 'place_bet', bets: { banker: 20 }, ready: true },
-    });
-    assert.equal(gBet.status, 200);
-    const dealState = gBet.json().room.state;
-    assert.equal(dealState.phase, 'result');
-    assert.ok(dealState.lastDeal.playerCards.length >= 2);
-    assert.ok(dealState.lastDeal.bankerCards.length >= 2);
-    if (dealState.lastDeal.revealState && !dealState.lastDeal.revealState.done) {
-      dealWithPeel = dealState;
-      break;
-    }
-  }
-
-  assert.ok(dealWithPeel, 'Expected at least one Baccarat deal with a 3rd card peel within 10 rounds');
-  const rs = dealWithPeel.lastDeal.revealState;
-  const firstTurn = rs.turn;
-  const peelOrder = [
-    ...(rs.playerThirdNeeded ? ['player'] : []),
-    ...(rs.bankerThirdNeeded ? ['banker'] : []),
-  ];
-  assert.ok(peelOrder.length >= 1);
-  const firstWhich = peelOrder[0];
-  if (firstWhich === 'player') {
-    assert.equal(dealWithPeel.lastDeal.playerCards[2].hidden, true);
-  } else {
-    assert.equal(dealWithPeel.lastDeal.bankerCards[2].hidden, true);
-  }
-  const wrongToken = firstTurn === 'host' ? bobToken : aliceToken;
-  const rightToken = firstTurn === 'host' ? aliceToken : bobToken;
-  const badPeel = await invokeHandler(handleRequest, {
-    method: 'POST',
-    url: `/api/multiplayer/room/${baccRoomId}/action`,
-    token: wrongToken,
-    body: { type: 'reveal_third', which: firstWhich },
-  });
-  assert.equal(badPeel.status, 409);
-
-  // Betting is locked while a 3rd card peel is pending
-  const lockedBet = await invokeHandler(handleRequest, {
+  // Toggle ready -> unready -> re-ready cleanly
+  const hReady1 = await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${baccRoomId}/action`,
     token: aliceToken,
-    body: { type: 'sync_bets', bets: { player: 10 }, ready: false },
+    body: { type: 'place_bet', bets: { player: 200 }, ready: true },
   });
-  assert.equal(lockedBet.status, 409);
+  assert.equal(hReady1.status, 200);
+  assert.equal(hReady1.json().room.state.hostSeat.ready, true);
+  assert.equal(hReady1.json().room.state.phase, 'betting');
 
-  const okPeel = await invokeHandler(handleRequest, {
+  const hUnready = await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${baccRoomId}/action`,
-    token: rightToken,
-    body: { type: 'reveal_third', which: firstWhich },
+    token: aliceToken,
+    body: { type: 'place_bet', bets: { player: 200 }, ready: false },
   });
-  assert.equal(okPeel.status, 200);
-  const afterPeel = okPeel.json().room.state;
-  const expectedNextTurn = firstTurn === 'host' ? 'guest' : 'host';
-  assert.equal(afterPeel.nextRevealTurn, expectedNextTurn);
-  if (peelOrder.length > 1) {
-    assert.equal(afterPeel.lastDeal.revealState.done, false);
-    assert.equal(afterPeel.lastDeal.revealState.turn, expectedNextTurn);
-    const secondWhich = peelOrder[1];
-    const secondRightToken = expectedNextTurn === 'host' ? aliceToken : bobToken;
-    const secondPeel = await invokeHandler(handleRequest, {
+  assert.equal(hUnready.status, 200);
+  assert.equal(hUnready.json().room.state.hostSeat.ready, false);
+
+  // Simultaneous Ready clicks must never overwrite each other
+  const [hBet2, gBet2] = await Promise.all([
+    invokeHandler(handleRequest, {
       method: 'POST',
       url: `/api/multiplayer/room/${baccRoomId}/action`,
-      token: secondRightToken,
-      body: { type: 'reveal_third', which: secondWhich },
-    });
-    assert.equal(secondPeel.status, 200);
-    assert.equal(secondPeel.json().room.state.lastDeal.revealState.done, true);
-    assert.equal(secondPeel.json().room.state.nextRevealTurn, firstTurn);
-  } else {
-    assert.equal(afterPeel.lastDeal.revealState.done, true);
-  }
+      token: aliceToken,
+      body: { type: 'place_bet', bets: { player: 200 }, ready: true },
+    }),
+    invokeHandler(handleRequest, {
+      method: 'POST',
+      url: `/api/multiplayer/room/${baccRoomId}/action`,
+      token: bobToken,
+      body: { type: 'place_bet', bets: { banker: 200 }, ready: true },
+    }),
+  ]);
+  assert.equal(hBet2.status, 200);
+  assert.equal(gBet2.status, 200);
+
+  const baccAfter = (
+    await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${baccRoomId}`, token: aliceToken })
+  ).json().room.state;
+  assert.equal(baccAfter.phase, 'result');
+  assert.equal(baccAfter.road.length, 1);
+  assert.ok(baccAfter.lastDeal.playerCards.length >= 2);
+  assert.ok(baccAfter.lastDeal.bankerCards.length >= 2);
+  assert.ok(baccAfter.lastDeal.playerCards.every((c) => Boolean(c.rank && c.suit)));
+  assert.ok(baccAfter.lastDeal.bankerCards.every((c) => Boolean(c.rank && c.suit)));
 
   // Alice leaves -> room immediately marked ended for Bob & cleared from /api/friends activeRooms
   const leaveRes = await invokeHandler(handleRequest, {

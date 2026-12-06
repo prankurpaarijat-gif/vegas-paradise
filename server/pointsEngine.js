@@ -992,9 +992,12 @@ export class PointsEngine {
     throw new PointError('INVALID_ACTION', 'Invalid invite action');
   }
 
-  saveMultiplayerState(roomId, nextState) {
+  saveMultiplayerState(roomId, nextState, expectedSeq = null) {
     const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
     if (!r) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    if (expectedSeq !== null && expectedSeq > 0 && Number(r.state?.seq || 0) !== expectedSeq) {
+      throw new PointError('ROOM_CONFLICT', 'Room state changed concurrently, please retry', 409);
+    }
     r.state = nextState;
     r.updatedAt = new Date().toISOString();
     this._save();

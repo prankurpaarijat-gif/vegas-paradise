@@ -15,7 +15,7 @@ const SPOTS = [
   { id: 'bPair', title: 'B PAIR', odds: '11 : 1', color: '#fde68a' },
 ];
 
-const SPEED_MS = { slow: 1050, normal: 600, fast: 280 };
+const SPEED_MS = { slow: 850, normal: 480, fast: 200 };
 
 function chipColorForAmount(amt) {
   if (amt >= 5000) return '#18181b';
@@ -119,9 +119,6 @@ export function mount(container, host, game) {
 
   handsArea.append(pBox, bBox, banner);
 
-  const peelPrompt = document.createElement('div');
-  peelPrompt.className = 'game-result-banner muted hidden';
-
   // 5 Betting Spots with 3D Stacked Chip Towers
   const betGrid = document.createElement('div');
   betGrid.className = 'royal-bet-grid';
@@ -143,7 +140,7 @@ export function mount(container, host, game) {
     betGrid.appendChild(el);
   }
 
-  feltStage.append(handsArea, peelPrompt, betGrid);
+  feltStage.append(handsArea, betGrid);
 
   // Controls Rack (3D chips + Rebet / Double / Clear / Deal)
   const controls = document.createElement('div');
@@ -277,11 +274,9 @@ export function mount(container, host, game) {
     pScore.textContent = '0';
     bScore.textContent = '0';
     banner.classList.add('hidden');
-    peelPrompt.classList.add('hidden');
     Object.values(spotEls).forEach((el) => el.classList.remove('win-glow'));
 
     try {
-      // Request outcome while keeping balance update held until cards/peel finish for pure suspense
       const res = await host._apiFetch('/api/play/golden-baccarat/deal', {
         method: 'POST',
         body: { bets: roundBets },
@@ -290,33 +285,34 @@ export function mount(container, host, game) {
       shoePill.textContent = `Shoe: ${res.cardsLeft}`;
       if (res.reshuffled) host.toast('Fresh 8-deck shoe shuffled!');
 
-      const interval = SPEED_MS[speedMode] || 600;
-      const baseSteps = [
-        { side: 'p', card: res.playerCards[0] },
-        { side: 'b', card: res.bankerCards[0] },
-        { side: 'p', card: res.playerCards[1] },
-        { side: 'b', card: res.bankerCards[1] },
+      const interval = SPEED_MS[speedMode] || 480;
+      const steps = [
+        { side: 'p', card: res.playerCards[0], isThird: false },
+        { side: 'b', card: res.bankerCards[0], isThird: false },
+        { side: 'p', card: res.playerCards[1], isThird: false },
+        { side: 'b', card: res.bankerCards[1], isThird: false },
       ];
+      if (res.playerCards[2]) steps.push({ side: 'p', card: res.playerCards[2], isThird: true });
+      if (res.bankerCards[2]) steps.push({ side: 'b', card: res.bankerCards[2], isThird: true });
 
       let pSum = 0;
       let bSum = 0;
-      baseSteps.forEach((step, idx) => {
+      steps.forEach((step, idx) => {
         schedule(() => {
           host.sound?.playCardSound();
           if (step.side === 'p') {
-            pCards.appendChild(createCardEl(step.card, { isThird: false }));
+            pCards.appendChild(createCardEl(step.card, { isThird: step.isThird }));
             pSum = (pSum + baccaratCardVal(step.card.rank)) % 10;
             pScore.textContent = String(pSum);
           } else {
-            bCards.appendChild(createCardEl(step.card, { isThird: false }));
+            bCards.appendChild(createCardEl(step.card, { isThird: step.isThird }));
             bSum = (bSum + baccaratCardVal(step.card.rank)) % 10;
             bScore.textContent = String(bSum);
           }
         }, idx * interval);
       });
 
-      const finalizeOutcome = () => {
-        peelPrompt.classList.add('hidden');
+      schedule(() => {
         if (res.snapshot) host.applySnapshot(res.snapshot);
         spotEls[res.outcome]?.classList.add('win-glow');
         if (res.playerPair) spotEls.pPair?.classList.add('win-glow');
@@ -351,57 +347,7 @@ export function mount(container, host, game) {
         dealing = false;
         dealBtn.textContent = 'DEAL (Enter)';
         renderBets();
-      };
-
-      const thirdTargets = [];
-      if (res.playerCards[2]) thirdTargets.push({ side: 'p', card: res.playerCards[2], row: pCards, scoreEl: pScore });
-      if (res.bankerCards[2]) thirdTargets.push({ side: 'b', card: res.bankerCards[2], row: bCards, scoreEl: bScore });
-
-      if (thirdTargets.length === 0) {
-        schedule(finalizeOutcome, baseSteps.length * interval + 200);
-      } else {
-        // Place backside 3rd card(s) smoothly, then await tap to flip-reveal!
-        let remainingPeels = thirdTargets.length;
-        thirdTargets.forEach((t, k) => {
-          schedule(() => {
-            host.sound?.playCardSound();
-            const backEl = createCardEl({ hidden: true }, { isThird: true, dealAnim: true, backLabel: '' });
-            backEl.classList.add('peel-card-back', 'my-peel-turn');
-            const tapTag = document.createElement('span');
-            tapTag.className = 'peel-tap-tag';
-            tapTag.textContent = 'TAP';
-            backEl.appendChild(tapTag);
-            t.row.appendChild(backEl);
-
-            if (k === thirdTargets.length - 1) {
-              peelPrompt.classList.remove('hidden');
-              peelPrompt.className = 'game-result-banner win';
-              peelPrompt.textContent = '👆 Tap the glowing face-down 3rd card(s) to peel & reveal!';
-            }
-
-            let peeled = false;
-            backEl.addEventListener('click', () => {
-              if (peeled) return;
-              peeled = true;
-              host.sound?.playCardSound();
-              const faceEl = createCardEl(t.card, { isThird: true, dealAnim: false });
-              faceEl.classList.add('peel-flip-reveal');
-              backEl.replaceWith(faceEl);
-              if (t.side === 'p') {
-                pSum = (pSum + baccaratCardVal(t.card.rank)) % 10;
-                t.scoreEl.textContent = String(pSum);
-              } else {
-                bSum = (bSum + baccaratCardVal(t.card.rank)) % 10;
-                t.scoreEl.textContent = String(bSum);
-              }
-              remainingPeels -= 1;
-              if (remainingPeels === 0) {
-                schedule(finalizeOutcome, 320);
-              }
-            });
-          }, (baseSteps.length + k) * interval);
-        });
-      }
+      }, (steps.length - 1) * interval + 220);
     } catch (err) {
       dealing = false;
       dealBtn.textContent = 'DEAL (Enter)';

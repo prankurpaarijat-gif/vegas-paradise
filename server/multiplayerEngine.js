@@ -1,9 +1,9 @@
 import { PointError } from './pointsEngine.js';
 import { buildShoe, computeBaccaratPayout, scoreBlackjackHand } from './gameEngines.js';
 
-async function saveRoomState(store, roomId, state) {
+async function saveRoomState(store, roomId, state, expectedSeq = null) {
   state.seq = Number(state.seq || 0) + 1;
-  return store.saveMultiplayerState(roomId, state);
+  return store.saveMultiplayerState(roomId, state, expectedSeq);
 }
 
 export function createInitialRoomState(gameId) {
@@ -15,7 +15,6 @@ export function createInitialRoomState(gameId) {
       roundNumber: 1,
       cardsLeft: 416,
       dealSpeed: 'normal',
-      nextRevealTurn: 'host',
       road: [],
       hostSeat: { bets: {}, lastBets: null, ready: false },
       guestSeat: { bets: {}, lastBets: null, ready: false },
@@ -103,33 +102,6 @@ export function sanitizeRoomForViewer(room, viewerUserId) {
     };
   }
 
-  if (room.gameId === 'golden-baccarat' && rawState.lastDeal) {
-    const deal = rawState.lastDeal;
-    const rs = deal.revealState;
-    if (rs && !rs.done) {
-      const pCards = [...(deal.playerCards || [])];
-      const bCards = [...(deal.bankerCards || [])];
-      if (rs.playerThirdNeeded && !rs.playerThirdRevealed && pCards[2]) {
-        pCards[2] = { hidden: true };
-      }
-      if (rs.bankerThirdNeeded && !rs.bankerThirdRevealed && bCards[2]) {
-        bCards[2] = { hidden: true };
-      }
-      return {
-        ...room,
-        viewerSeat,
-        state: {
-          ...rawState,
-          lastDeal: {
-            ...deal,
-            playerCards: pCards,
-            bankerCards: bCards,
-          },
-        },
-      };
-    }
-  }
-
   return {
     ...room,
     viewerSeat,
@@ -158,22 +130,17 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
   if (room.status !== 'active') {
     throw new PointError('ROOM_NOT_ACTIVE', 'Multiplayer session is not active', 409);
   }
+  const prevSeq = Number(room.state?.seq || 0);
   const seatKey = room.host.id === userId ? 'hostSeat' : 'guestSeat';
   const otherKey = seatKey === 'hostSeat' ? 'guestSeat' : 'hostSeat';
   const state = JSON.parse(JSON.stringify(room.state || createInitialRoomState('golden-baccarat')));
   const actionType = String(body.type || 'place_bet');
-  const hasPendingPeel = Boolean(
-    state.phase === 'result' && state.lastDeal?.revealState && !state.lastDeal.revealState.done
-  );
 
   if (actionType === 'next_round') {
-    if (hasPendingPeel) {
-      throw new PointError('PEEL_PENDING', 'Peel the 3rd card first before starting the next round', 409);
-    }
     state.phase = 'betting';
     state.hostSeat.ready = false;
     state.guestSeat.ready = false;
-    const saved = await saveRoomState(store, room.id, state);
+    const saved = await saveRoomState(store, room.id, state, prevSeq);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
@@ -183,54 +150,11 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
       throw new PointError('INVALID_SPEED', 'Speed must be slow, normal, or fast');
     }
     state.dealSpeed = speed;
-    const saved = await saveRoomState(store, room.id, state);
+    const saved = await saveRoomState(store, room.id, state, prevSeq);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
-  if (actionType === 'reveal_third') {
-    const myRole = room.host.id === userId ? 'host' : 'guest';
-    const rs = state.lastDeal?.revealState;
-    if (!rs || rs.done) {
-      return { room: sanitizeRoomForViewer(room, userId), snapshot: null };
-    }
-    if (rs.turn !== myRole) {
-      throw new PointError('NOT_YOUR_TURN', 'It is your partner’s turn to peel this card', 409);
-    }
-    const which = String(body.which || '');
-    if (which === 'player') {
-      if (!rs.playerThirdNeeded || rs.playerThirdRevealed) {
-        throw new PointError('INVALID_ACTION', 'Player 3rd card is already revealed or not dealt');
-      }
-      rs.playerThirdRevealed = true;
-    } else if (which === 'banker') {
-      if (!rs.bankerThirdNeeded || rs.bankerThirdRevealed) {
-        throw new PointError('INVALID_ACTION', 'Banker 3rd card is already revealed or not dealt');
-      }
-      rs.bankerThirdRevealed = true;
-    } else {
-      throw new PointError('INVALID_ACTION', 'Specify player or banker card to reveal');
-    }
-
-    const done =
-      (!rs.playerThirdNeeded || rs.playerThirdRevealed) &&
-      (!rs.bankerThirdNeeded || rs.bankerThirdRevealed);
-    const nextRole = myRole === 'host' ? 'guest' : 'host';
-    rs.done = done;
-    rs.turn = done ? null : nextRole;
-    state.nextRevealTurn = nextRole;
-    if (done && state.lastDeal?.outcome) {
-      state.road = [...(state.road || []), state.lastDeal.outcome].slice(-28);
-    }
-
-    const saved = await saveRoomState(store, room.id, state);
-    const snap = done ? await store.getSnapshot(userId) : null;
-    return { room: sanitizeRoomForViewer(saved, userId), snapshot: snap };
-  }
-
   if (actionType === 'place_bet' || actionType === 'sync_bets') {
-    if (hasPendingPeel) {
-      throw new PointError('PEEL_PENDING', 'Peel the 3rd card first before placing next bets', 409);
-    }
     if (state.phase === 'result') {
       state.phase = 'betting';
       state[otherKey].ready = false;
@@ -239,10 +163,6 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
     const ready = Boolean(body.ready);
     const playerSummary = seatKey === 'hostSeat' ? room.host : room.guest;
     const prevLastBets = state[seatKey]?.lastBets || null;
-
-    if (state[seatKey]?.ready && !ready && state[otherKey]?.ready) {
-      throw new PointError('ALREADY_DEALING', 'Both players are ready — round is starting', 409);
-    }
 
     const { cleanBets, totalStake } = sanitizePartialBaccBets(body.bets, game.maxBet);
     if (totalStake > playerSummary.balance) {
@@ -259,7 +179,8 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
     };
 
     let viewerSnapshot = null;
-    if (state.hostSeat.ready && state.guestSeat.ready) {
+    const bothReady = Boolean(state.hostSeat.ready && state.guestSeat.ready);
+    if (bothReady) {
       const hostValidated = baccaratEngine.validateBets(state.hostSeat.bets, game.minBet, game.maxBet);
       const guestValidated = baccaratEngine.validateBets(state.guestSeat.bets, game.minBet, game.maxBet);
       const deal = baccaratEngine.deal({ bets: { player: game.minBet } });
@@ -282,15 +203,10 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
 
       const hostFinal = hostPlay.tierBuffApplied ? hostPlay.effectivePayout : hostBasePayout;
       const guestFinal = guestPlay.tierBuffApplied ? guestPlay.effectivePayout : guestBasePayout;
-      const hasP3 = deal.playerCards.length >= 3;
-      const hasB3 = deal.bankerCards.length >= 3;
-      const initialTurn = state.nextRevealTurn || 'host';
 
       state.phase = 'result';
       state.cardsLeft = deal.cardsLeft;
-      if (!(hasP3 || hasB3)) {
-        state.road = [...(state.road || []), deal.outcome].slice(-28);
-      }
+      state.road = [...(state.road || []), deal.outcome].slice(-28);
       state.lastDeal = {
         roundNumber: state.roundNumber,
         outcome: deal.outcome,
@@ -302,14 +218,6 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
         playerTotal: deal.playerTotal,
         bankerTotal: deal.bankerTotal,
         cardsLeft: deal.cardsLeft,
-        revealState: {
-          playerThirdNeeded: hasP3,
-          bankerThirdNeeded: hasB3,
-          playerThirdRevealed: false,
-          bankerThirdRevealed: false,
-          turn: hasP3 || hasB3 ? initialTurn : null,
-          done: !(hasP3 || hasB3),
-        },
         hostResult: {
           stake: hostValidated.totalStake,
           payout: hostFinal,
@@ -330,7 +238,7 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
       state.guestSeat = { bets: {}, lastBets: { ...guestValidated.bets }, ready: false };
     }
 
-    const saved = await saveRoomState(store, room.id, state);
+    const saved = await saveRoomState(store, room.id, state, bothReady ? null : prevSeq);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: viewerSnapshot };
   }
 
@@ -425,6 +333,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
   if (room.status !== 'active') {
     throw new PointError('ROOM_NOT_ACTIVE', 'Multiplayer session is not active', 409);
   }
+  const prevSeq = Number(room.state?.seq || 0);
   const myKey = room.host.id === userId ? 'hostSeat' : 'guestSeat';
   const myRole = room.host.id === userId ? 'host' : 'guest';
   const otherRole = myRole === 'host' ? 'guest' : 'host';
@@ -458,7 +367,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
         tierMultiplier: 1,
       };
     }
-    const saved = await saveRoomState(store, room.id, state);
+    const saved = await saveRoomState(store, room.id, state, prevSeq);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
@@ -506,7 +415,8 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
     state[myKey].bet = bet;
     state[myKey].ready = ready;
 
-    if (state.hostSeat.ready && state.guestSeat.ready) {
+    const bothReady = Boolean(state.hostSeat.ready && state.guestSeat.ready);
+    if (bothReady) {
       state.hostSeat.lastBet = state.hostSeat.bet;
       state.guestSeat.lastBet = state.guestSeat.bet;
 
@@ -539,7 +449,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       }
     }
 
-    const saved = await saveRoomState(store, room.id, state);
+    const saved = await saveRoomState(store, room.id, state, bothReady ? null : prevSeq);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: viewerSnapshot };
   }
 

@@ -875,10 +875,13 @@ export class SupabaseStore {
   // 2-Player Multiplayer Rooms (Blackjack & Baccarat)
   // -------------------------------------------------------------------------
   async _hydrateRoom(row) {
-    const [hostRow, guestRow] = await Promise.all([
-      this._getProfileRow(row.host_user_id),
-      this._getProfileRow(row.guest_user_id),
-    ]);
+    const profileRows = await this._rest(
+      `/vp_profiles?id=in.(${encodeURIComponent(row.host_user_id)},${encodeURIComponent(row.guest_user_id)})`
+    );
+    const byId = new Map((profileRows || []).map((r) => [r.id, r]));
+    const hostRow = byId.get(row.host_user_id);
+    const guestRow = byId.get(row.guest_user_id);
+    if (!hostRow || !guestRow) throw new PointError('PROFILE_NOT_FOUND', 'Player profile not found', 404);
     return {
       id: row.id,
       gameId: row.game_id,
@@ -967,13 +970,22 @@ export class SupabaseStore {
     throw new PointError('INVALID_ACTION', 'Invalid invite action');
   }
 
-  async saveMultiplayerState(roomId, nextState) {
-    const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+  async saveMultiplayerState(roomId, nextState, expectedSeq = null) {
+    const filter =
+      expectedSeq !== null && expectedSeq > 0
+        ? `id=eq.${encodeURIComponent(roomId)}&state->>seq=eq.${encodeURIComponent(String(expectedSeq))}`
+        : `id=eq.${encodeURIComponent(roomId)}`;
+    const updated = await this._rest(`/vp_multiplayer_rooms?${filter}`, {
       method: 'PATCH',
       prefer: 'return=representation',
       body: { state: nextState, updated_at: new Date().toISOString() },
     });
-    if (!updated?.length) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    if (!updated?.length) {
+      if (expectedSeq !== null && expectedSeq > 0) {
+        throw new PointError('ROOM_CONFLICT', 'Room state changed concurrently, please retry', 409);
+      }
+      throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    }
     return this._hydrateRoom(updated[0]);
   }
 
