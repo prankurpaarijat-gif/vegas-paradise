@@ -9,8 +9,8 @@ export function createInitialRoomState(gameId) {
       roundNumber: 1,
       cardsLeft: 416,
       road: [],
-      hostSeat: { bets: {}, ready: false },
-      guestSeat: { bets: {}, ready: false },
+      hostSeat: { bets: {}, lastBets: null, ready: false },
+      guestSeat: { bets: {}, lastBets: null, ready: false },
       lastDeal: null,
     };
   }
@@ -22,7 +22,8 @@ export function createInitialRoomState(gameId) {
     shoe: buildShoe(6),
     dealer: [],
     hostSeat: {
-      bet: 100,
+      bet: 0,
+      lastBet: 0,
       ready: false,
       hand: [],
       doubled: false,
@@ -34,7 +35,8 @@ export function createInitialRoomState(gameId) {
       tierMultiplier: 1,
     },
     guestSeat: {
-      bet: 100,
+      bet: 0,
+      lastBet: 0,
       ready: false,
       hand: [],
       doubled: false,
@@ -98,6 +100,23 @@ export function sanitizeRoomForViewer(room, viewerUserId) {
   };
 }
 
+function sanitizePartialBaccBets(rawBets, maxBet) {
+  const validSpots = ['player', 'banker', 'tie', 'pPair', 'bPair'];
+  const clean = {};
+  let total = 0;
+  for (const s of validSpots) {
+    const v = Number(rawBets?.[s] || 0);
+    if (Number.isInteger(v) && v > 0) {
+      clean[s] = v;
+      total += v;
+    }
+  }
+  if (total > maxBet) {
+    throw new PointError('BET_OUT_OF_RANGE', `Total stake cannot exceed ${maxBet} PP`);
+  }
+  return { cleanBets: clean, totalStake: total };
+}
+
 export async function handleBaccaratRoomAction({ room, userId, body, game, store, baccaratEngine }) {
   if (room.status !== 'active') {
     throw new PointError('ROOM_NOT_ACTIVE', 'Multiplayer session is not active', 409);
@@ -115,28 +134,33 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
-  if (actionType === 'place_bet') {
+  if (actionType === 'place_bet' || actionType === 'sync_bets') {
     if (state.phase === 'result') {
       state.phase = 'betting';
       state[otherKey].ready = false;
     }
 
-    const rawBets = body.bets && typeof body.bets === 'object' ? body.bets : {};
     const ready = Boolean(body.ready);
     const playerSummary = seatKey === 'hostSeat' ? room.host : room.guest;
+    const prevLastBets = state[seatKey]?.lastBets || null;
 
-    let cleanBets = {};
-    let totalStake = 0;
-    if (Object.keys(rawBets).length > 0 || ready) {
-      const validated = baccaratEngine.validateBets(rawBets, game.minBet, game.maxBet);
-      cleanBets = validated.bets;
-      totalStake = validated.totalStake;
-      if (totalStake > playerSummary.balance) {
-        throw new PointError('INSUFFICIENT_FUNDS', 'Insufficient active chips for that Baccarat bet');
-      }
+    if (state[seatKey]?.ready && !ready && state[otherKey]?.ready) {
+      throw new PointError('ALREADY_DEALING', 'Both players are ready — round is starting', 409);
     }
 
-    state[seatKey] = { bets: cleanBets, ready };
+    const { cleanBets, totalStake } = sanitizePartialBaccBets(body.bets, game.maxBet);
+    if (totalStake > playerSummary.balance) {
+      throw new PointError('INSUFFICIENT_FUNDS', 'Insufficient active chips for that bet');
+    }
+    if (ready && totalStake < game.minBet) {
+      throw new PointError('BET_OUT_OF_RANGE', `Place at least ${game.minBet} PP in chips before clicking Ready`);
+    }
+
+    state[seatKey] = {
+      bets: cleanBets,
+      lastBets: prevLastBets,
+      ready,
+    };
 
     let viewerSnapshot = null;
     if (state.hostSeat.ready && state.guestSeat.ready) {
@@ -193,10 +217,8 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
         },
       };
       state.roundNumber = (state.roundNumber || 1) + 1;
-      state.hostSeat.ready = false;
-      state.guestSeat.ready = false;
-      state.hostSeat.bets = {};
-      state.guestSeat.bets = {};
+      state.hostSeat = { bets: {}, lastBets: { ...hostValidated.bets }, ready: false };
+      state.guestSeat = { bets: {}, lastBets: { ...guestValidated.bets }, ready: false };
     }
 
     const saved = await store.saveMultiplayerState(room.id, state);
@@ -302,7 +324,8 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
     state.roundNumber = (state.roundNumber || 1) + 1;
     for (const k of ['hostSeat', 'guestSeat']) {
       state[k] = {
-        bet: state[k]?.bet || 100,
+        bet: 0,
+        lastBet: state[k]?.lastBet || 0,
         ready: false,
         hand: [],
         doubled: false,
@@ -318,7 +341,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
-  if (actionType === 'bet') {
+  if (actionType === 'bet' || actionType === 'sync_bet') {
     if (state.phase === 'playing') {
       throw new PointError('ROUND_IN_PROGRESS', 'Hand is already in progress', 409);
     }
@@ -328,7 +351,8 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       state.roundNumber = (state.roundNumber || 1) + 1;
       for (const k of ['hostSeat', 'guestSeat']) {
         state[k] = {
-          bet: state[k]?.bet || 100,
+          bet: 0,
+          lastBet: state[k]?.lastBet || 0,
           ready: false,
           hand: [],
           doubled: false,
@@ -342,20 +366,29 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       }
     }
 
-    const bet = Number(body.bet);
+    const bet = Number(body.bet || 0);
     const ready = Boolean(body.ready);
-    if (!Number.isInteger(bet) || bet < game.minBet || bet > game.maxBet) {
-      throw new PointError('BET_OUT_OF_RANGE', `Bet must be between ${game.minBet} and ${game.maxBet} PP`);
+    if (!Number.isInteger(bet) || bet < 0 || bet > game.maxBet) {
+      throw new PointError('BET_OUT_OF_RANGE', `Bet must be 0–${game.maxBet} PP`);
+    }
+    if (ready && bet < game.minBet) {
+      throw new PointError('BET_OUT_OF_RANGE', `Stack at least ${game.minBet} PP in chips before clicking Ready`);
     }
     const summary = myRole === 'host' ? room.host : room.guest;
     if (bet > summary.balance) {
       throw new PointError('INSUFFICIENT_FUNDS', 'Insufficient active chips for this bet');
+    }
+    if (state[myKey].ready && !ready && state[otherKey].ready) {
+      throw new PointError('ALREADY_DEALING', 'Round is starting', 409);
     }
 
     state[myKey].bet = bet;
     state[myKey].ready = ready;
 
     if (state.hostSeat.ready && state.guestSeat.ready) {
+      state.hostSeat.lastBet = state.hostSeat.bet;
+      state.guestSeat.lastBet = state.guestSeat.bet;
+
       const [hWager, gWager] = await Promise.all([
         store.placeWager({ gameId: 'royal-blackjack', amount: state.hostSeat.bet, roundId: room.id }, room.host.id),
         store.placeWager({ gameId: 'royal-blackjack', amount: state.guestSeat.bet, roundId: room.id }, room.guest.id),
@@ -389,7 +422,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
 
   if (['hit', 'stand', 'double'].includes(actionType)) {
     if (state.phase !== 'playing') {
-      throw new PointError('ROUND_NOT_ACTIVE', 'Wait for both players to place bets', 409);
+      throw new PointError('ROUND_NOT_ACTIVE', 'Wait for both players to ready up', 409);
     }
     if (state.turn !== myRole) {
       throw new PointError('NOT_YOUR_TURN', 'Wait for your friend to finish their turn', 409);

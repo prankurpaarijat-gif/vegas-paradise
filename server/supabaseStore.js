@@ -898,6 +898,14 @@ export class SupabaseStore {
       throw new PointError('INVALID_GAME', 'Multiplayer is supported for Blackjack and Baccarat only');
     }
     await this._assertAcceptedFriends(hostUserId, guestUserId);
+    // Clean up any prior pending invite from this host to this guest so duplicate invites never pile up
+    await this._rest(
+      `/vp_multiplayer_rooms?host_user_id=eq.${encodeURIComponent(hostUserId)}&guest_user_id=eq.${encodeURIComponent(guestUserId)}&status=eq.pending`,
+      {
+        method: 'PATCH',
+        body: { status: 'ended', ended_reason: 'superseded', ended_by: hostUserId, updated_at: new Date().toISOString() },
+      }
+    ).catch(() => {});
     const created = await this._rest('/vp_multiplayer_rooms', {
       method: 'POST',
       prefer: 'return=representation',

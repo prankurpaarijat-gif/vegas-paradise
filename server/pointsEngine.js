@@ -923,6 +923,14 @@ export class PointsEngine {
     }
     if (!this.state.multiplayerRooms) this.state.multiplayerRooms = [];
     const now = new Date().toISOString();
+    for (const prev of this.state.multiplayerRooms) {
+      if (prev.hostUserId === hostUserId && prev.guestUserId === guestUserId && prev.status === 'pending') {
+        prev.status = 'ended';
+        prev.endedReason = 'superseded';
+        prev.endedBy = hostUserId;
+        prev.updatedAt = now;
+      }
+    }
     const room = {
       id: crypto.randomUUID(),
       hostUserId,

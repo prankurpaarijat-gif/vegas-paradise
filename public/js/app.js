@@ -184,22 +184,26 @@ function cleanupActiveStageSession({ notifyServer = true } = {}) {
     }
   }
   gameHost.unmount();
+  const mountEl = document.getElementById('game-stage-mount');
+  if (mountEl) mountEl.textContent = '';
+
   if (notifyServer && state.snapshot) {
     if (sess?.mode === 'multiplayer' && sess.roomId) {
-      apiFetch(`/api/multiplayer/room/${encodeURIComponent(sess.roomId)}/leave`, { method: 'POST', body: {} })
+      return apiFetch(`/api/multiplayer/room/${encodeURIComponent(sess.roomId)}/leave`, { method: 'POST', body: {} })
         .then((res) => {
           if (res.snapshot) {
             setSnapshot(res.snapshot);
             renderHeaderAndSidebar();
           }
+          if (state.activeView === 'friends') refreshFriends(true);
         })
         .catch(() => {});
-    } else if (sess?.mode === 'solo') {
-      apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
+    }
+    if (sess?.mode === 'solo') {
+      return apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
     }
   }
-  const mountEl = document.getElementById('game-stage-mount');
-  if (mountEl) mountEl.textContent = '';
+  return Promise.resolve();
 }
 
 function getGameNameById(gameId) {
@@ -213,7 +217,11 @@ function switchView(viewId, updateHash = true) {
     target = 'games';
   }
   if (prevView === 'play' && target !== 'play') {
-    cleanupActiveStageSession({ notifyServer: true });
+    const p = cleanupActiveStageSession({ notifyServer: true });
+    if (target === 'friends') {
+      state.activeView = target;
+      p.finally(() => refreshFriends(true));
+    }
   }
   state.activeView = target;
   document.querySelectorAll('.view').forEach((v) => {
@@ -410,8 +418,9 @@ function openMultiplayerRoom(room) {
   apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
   const mp = mountMultiplayerStage(mountEl, gameHost, room, {
     createTierCrestEl,
-    onExit: (destView = 'friends') => {
-      cleanupActiveStageSession({ notifyServer: mp.getRoom().status === 'active' || mp.getRoom().status === 'pending' });
+    onExit: async (destView = 'friends') => {
+      const st = mp.getRoom().status;
+      await cleanupActiveStageSession({ notifyServer: st === 'active' || st === 'pending' });
       switchView(destView);
       refreshFriends();
     },
@@ -436,9 +445,9 @@ function openSpectatorView(friendSummary) {
   state.stageSession = { mode: 'spectate', friendId: friendSummary.id, cleanup, returnView: 'friends' };
 }
 
-function leaveGameStage() {
+async function leaveGameStage() {
   const dest = state.stageSession?.returnView || 'games';
-  cleanupActiveStageSession({ notifyServer: true });
+  await cleanupActiveStageSession({ notifyServer: true });
   switchView(dest);
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
@@ -885,15 +894,25 @@ function renderFriends() {
       rejoin.className = 'btn btn-gold btn-sm';
       rejoin.textContent = 'Join Table';
       rejoin.addEventListener('click', async () => {
-        const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}`);
-        openMultiplayerRoom(res.room);
+        try {
+          const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}`);
+          if (res.room.status === 'ended' || res.room.status === 'declined') {
+            toast('That multiplayer table has ended.');
+            refreshFriends();
+            return;
+          }
+          openMultiplayerRoom(res.room);
+        } catch (err) {
+          toast(err.message, true);
+          refreshFriends();
+        }
       });
       const leave = document.createElement('button');
       leave.type = 'button';
       leave.className = 'btn btn-ghost btn-sm';
       leave.textContent = 'Leave';
       leave.addEventListener('click', async () => {
-        await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}/leave`, { method: 'POST', body: {} });
+        await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}/leave`, { method: 'POST', body: {} }).catch(() => {});
         refreshFriends();
       });
       btns.append(rejoin, leave);
@@ -962,8 +981,18 @@ function renderFriends() {
       openBtn.className = 'btn btn-outline btn-sm';
       openBtn.textContent = 'Open Waiting Room';
       openBtn.addEventListener('click', async () => {
-        const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(out.id)}`);
-        openMultiplayerRoom(res.room);
+        try {
+          const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(out.id)}`);
+          if (res.room.status === 'ended' || res.room.status === 'declined') {
+            toast('That invitation has ended.');
+            refreshFriends();
+            return;
+          }
+          openMultiplayerRoom(res.room);
+        } catch (err) {
+          toast(err.message, true);
+          refreshFriends();
+        }
       });
       const cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';

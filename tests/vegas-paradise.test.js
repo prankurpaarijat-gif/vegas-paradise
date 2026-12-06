@@ -636,6 +636,28 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   assert.equal(baccAcc.status, 200);
   assert.equal(baccAcc.json().room.status, 'active');
 
+  // Alice syncs live chip coins BEFORE readying -> Bob sees Alice's coins in real-time
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/action`,
+    token: aliceToken,
+    body: { type: 'sync_bets', bets: { player: 250 }, ready: false },
+  });
+  const bobSeesCoins = (
+    await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${baccRoomId}`, token: bobToken })
+  ).json();
+  assert.equal(bobSeesCoins.room.state.hostSeat.bets.player, 250);
+  assert.equal(bobSeesCoins.room.state.hostSeat.ready, false);
+
+  // Ready with 0 chips fails cleanly
+  const emptyReady = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/action`,
+    token: bobToken,
+    body: { type: 'place_bet', bets: {}, ready: true },
+  });
+  assert.equal(emptyReady.status, 400);
+
   const hBet = await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${baccRoomId}/action`,
@@ -656,7 +678,7 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   assert.ok(gBet.json().room.state.lastDeal.playerCards.length >= 2);
   assert.ok(gBet.json().room.state.lastDeal.bankerCards.length >= 2);
 
-  // Alice leaves -> room immediately marked ended for Bob
+  // Alice leaves -> room immediately marked ended for Bob & cleared from /api/friends activeRooms
   const leaveRes = await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${baccRoomId}/leave`,
@@ -667,6 +689,12 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   assert.equal(leaveRes.json().room.status, 'ended');
   assert.equal(leaveRes.json().room.endedReason, 'left');
 
+  const bobFriendsAfterLeave = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/friends', token: bobToken })
+  ).json();
+  assert.equal(bobFriendsAfterLeave.multiplayerInvites.length, 0);
+  assert.equal(bobFriendsAfterLeave.activeRooms.length, 0);
+
   const bobPollAfterLeave = await invokeHandler(handleRequest, {
     method: 'GET',
     url: `/api/multiplayer/room/${baccRoomId}`,
@@ -674,7 +702,7 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   });
   assert.equal(bobPollAfterLeave.json().room.status, 'ended');
 
-  // 2. Multiplayer Royal Blackjack: invite -> accept -> both bet -> turn enforcement -> settle
+  // 2. Multiplayer Royal Blackjack: invite -> accept -> live sync_bet coin visibility -> both ready -> turn enforcement -> settle
   const bjInv = await invokeHandler(handleRequest, {
     method: 'POST',
     url: '/api/multiplayer/invite',
@@ -688,6 +716,18 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
     token: bobToken,
     body: { roomId: bjRoomId, action: 'accept' },
   });
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${bjRoomId}/action`,
+    token: aliceToken,
+    body: { type: 'sync_bet', bet: 500, ready: false },
+  });
+  const bobSeesBjCoins = (
+    await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${bjRoomId}`, token: bobToken })
+  ).json();
+  assert.equal(bobSeesBjCoins.room.state.hostSeat.bet, 500);
+  assert.equal(bobSeesBjCoins.room.state.hostSeat.ready, false);
+
   await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${bjRoomId}/action`,

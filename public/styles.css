@@ -3562,14 +3562,71 @@ body[data-device='phone'] .phone-bottom-nav {
 }
 
 .mp-bj-seat {
-  padding: 10px;
-  border-radius: 12px;
+  padding: 12px;
+  border-radius: 14px;
   border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
 }
 
 .mp-bj-seat.active-turn {
   border-color: var(--gold-bright);
-  background: rgba(212, 175, 55, 0.08);
+  background: rgba(212, 175, 55, 0.09);
+  box-shadow: 0 0 24px rgba(245, 197, 66, 0.25);
+}
+
+.bj-dealer-top {
+  grid-template-columns: 1fr !important;
+  min-height: 150px;
+}
+
+.bj-coin-circle {
+  width: 112px;
+  min-height: 82px;
+  border-radius: 999px;
+  border: 2px dashed rgba(245, 197, 66, 0.55);
+  background: rgba(3, 18, 12, 0.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 10px;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.bj-coin-circle.clickable {
+  cursor: pointer;
+}
+
+.bj-coin-circle.clickable:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 22px rgba(245, 197, 66, 0.38), inset 0 0 16px rgba(245, 197, 66, 0.12);
+}
+
+.bj-coin-circle.clickable:active {
+  transform: scale(0.96);
+}
+
+.bj-coin-circle .royal-spot-chips {
+  margin-top: 0;
+  min-height: 44px;
+}
+
+.bj-circle-hint {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: #b7d8c9;
+  text-transform: uppercase;
+}
+
+.bj-seat-outcome {
+  font-size: 0.82rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  min-height: 18px;
 }
 
 .spectate-slots-grid {
