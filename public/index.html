@@ -53,6 +53,10 @@
             <span class="wallet-label">VAULT</span>
             <span id="hdr-vault" class="wallet-value tabular">0 PP</span>
           </div>
+          <button id="hdr-tier-buff-btn" class="tier-buff-pill" type="button" title="Activate Tier Buff: multiply game winnings by your VIP tier multiplier (losses unchanged)">
+            <span class="buff-bolt">⚡</span>
+            <span id="hdr-tier-buff-text">Buff: OFF (1.0x)</span>
+          </button>
           <button id="hdr-daily-btn" class="daily-pill" type="button">
             <span class="pulse-dot" id="hdr-daily-dot"></span>
             <span id="hdr-daily-text">Daily Drop</span>
@@ -392,6 +396,16 @@
                 <div>Daily Multiplier: <strong id="vip-mult-val">1.0x</strong></div>
                 <div>Reload Bonus: <strong id="vip-reload-val">+0 PP</strong></div>
                 <div>Current Streak: <strong id="vip-streak-val">0 Days</strong></div>
+              </div>
+              <div class="vip-buff-banner">
+                <div>
+                  <div class="card-kicker">VIP COMBAT PERK · WIN MULTIPLIER</div>
+                  <strong id="vip-buff-headline">Tier Buff (1.0x Wins · 1.0x Losses)</strong>
+                  <p class="muted" id="vip-buff-desc" style="margin:4px 0 0;font-size:0.82rem;">
+                    Activate Tier Buff to multiply all winning payouts by your VIP multiplier while keeping losses unchanged.
+                  </p>
+                </div>
+                <button id="vip-tier-buff-btn" class="btn btn-gold" type="button">⚡ Activate Tier Buff</button>
               </div>
             </div>
 

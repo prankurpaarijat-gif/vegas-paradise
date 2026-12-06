@@ -295,6 +295,13 @@ export function createHandler({
         return sendJson(res, 200, { ok: true, ...snapshot });
       }
 
+      if (method === 'POST' && pathname === '/api/profile/tier-buff') {
+        const body = await readJsonBody(req);
+        const activeArg = typeof body.active === 'boolean' ? body.active : null;
+        const result = await store.setTierBuff(activeArg, userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
       if (method === 'POST' && pathname === '/api/profile/reset') {
         const snapshot = await store.resetActiveProfile(userId);
         return sendJson(res, 200, { ok: true, ...snapshot });
@@ -393,12 +400,23 @@ export function createHandler({
       // -----------------------------------------------------------------------
       // Authoritative Play Routes (all 11 active games; Poker stays gated)
       // -----------------------------------------------------------------------
+      const applyBuffResult = (target, final, wager = null) => {
+        if (!final?.tierBuffApplied) return target;
+        target.basePayout = target.payout;
+        target.payout = final.effectivePayout;
+        target.tierBuffApplied = true;
+        target.tierMultiplier = final.tierMultiplier;
+        if (wager !== null) target.net = final.effectivePayout - wager;
+        return target;
+      };
+
       if (method === 'POST' && pathname === '/api/play/velvet-slots/spin') {
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
         requirePlayable('velvet-slots', bet);
         const result = slotsEngine.spin(bet);
         const final = await store.playRound({ gameId: 'velvet-slots', wager: bet, payout: result.payout }, userId);
+        applyBuffResult(result, final, bet);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -418,6 +436,7 @@ export function createHandler({
                 { gameId: 'royal-blackjack', wager: bet, roundId: round.roundId, roundState: memRound },
                 userId
               );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         } catch (err) {
           blackjackEngine.rounds.delete(round.roundId);
@@ -444,9 +463,16 @@ export function createHandler({
         const memRound = blackjackEngine.rounds.get(roundId);
         if (round.settled && round.payout > 0) {
           const final = await store.settlePayout(
-            { gameId: 'royal-blackjack', amount: round.payout, roundId: round.roundId, roundState: memRound },
+            {
+              gameId: 'royal-blackjack',
+              amount: round.payout,
+              roundId: round.roundId,
+              roundState: memRound,
+              applyBuff: round.outcome !== 'push',
+            },
             userId
           );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'royal-blackjack', memRound);
@@ -462,6 +488,7 @@ export function createHandler({
           { gameId: 'emerald-roulette', wager: totalAmount, payout: result.payout },
           userId
         );
+        applyBuffResult(result, final, totalAmount);
         return sendJson(res, 200, { ok: true, ...result, totalStake: totalAmount, snapshot: final.snapshot });
       }
 
@@ -509,6 +536,7 @@ export function createHandler({
             { gameId: 'skyline-crash', amount: status.payout, roundId, roundState: memRound },
             userId
           );
+          applyBuffResult(status, final);
           return sendJson(res, 200, { ok: true, round: status, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'skyline-crash', memRound);
@@ -530,6 +558,7 @@ export function createHandler({
             { gameId: 'skyline-crash', amount: round.payout, roundId: round.roundId, roundState: memRound },
             userId
           );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'skyline-crash', memRound);
@@ -555,11 +584,12 @@ export function createHandler({
           { gameId: 'golden-baccarat', wager: totalStake, payout: result.payout },
           userId
         );
+        result.net = result.payout - totalStake;
+        applyBuffResult(result, final, totalStake);
         return sendJson(res, 200, {
           ok: true,
           ...result,
           totalStake,
-          net: result.payout - totalStake,
           snapshot: final.snapshot,
         });
       }
@@ -573,6 +603,7 @@ export function createHandler({
           { gameId: 'fortune-wheel', wager: bet, payout: result.payout },
           userId
         );
+        applyBuffResult(result, final, bet);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -607,6 +638,7 @@ export function createHandler({
           store.playRound({ gameId: 'vegas-craps', wager: totalStake, payout: result.payout }, userId),
           store.saveRound(crapsKey, userId, 'vegas-craps', crapsEngine.getTable(userId)),
         ]);
+        applyBuffResult(result, final, totalStake);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -663,6 +695,7 @@ export function createHandler({
             { gameId: 'paradise-mines', amount: round.payout, roundId: round.roundId, roundState: serialized },
             userId
           );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-mines', serialized);
@@ -690,6 +723,7 @@ export function createHandler({
             { gameId: 'paradise-mines', amount: round.payout, roundId: round.roundId, roundState: serialized },
             userId
           );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-mines', serialized);
@@ -705,6 +739,7 @@ export function createHandler({
           { gameId: 'neon-plinko', wager: bet, payout: result.payout },
           userId
         );
+        applyBuffResult(result, final, bet);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -717,6 +752,7 @@ export function createHandler({
           { gameId: 'diamond-keno', wager: bet, payout: result.payout },
           userId
         );
+        applyBuffResult(result, final, bet);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -774,6 +810,7 @@ export function createHandler({
             { gameId: 'paradise-hilo', amount: round.payout, roundId: round.roundId, roundState: memRound },
             userId
           );
+          applyBuffResult(round, final);
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-hilo', memRound);

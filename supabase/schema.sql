@@ -20,6 +20,7 @@ create table if not exists public.vp_profiles (
   last_daily_claim_at timestamptz,
   redeemed_promos jsonb not null default '[]'::jsonb,
   waitlisted_games jsonb not null default '[]'::jsonb,
+  tier_buff_active boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -197,9 +198,13 @@ as $$
 declare
   v_prof public.vp_profiles%rowtype;
   v_xp_gain bigint;
+  v_tier_mult numeric;
+  v_final_payout bigint;
+  v_buff_applied boolean;
   v_bal_after_wager bigint;
   v_bal_final bigint;
   v_suffix text;
+  v_buff_note text;
   v_ledger jsonb;
 begin
   if p_wager is null or p_wager <= 0 then
@@ -217,9 +222,29 @@ begin
     raise exception 'INSUFFICIENT_FUNDS';
   end if;
 
+  v_tier_mult := case
+    when not coalesce(v_prof.tier_buff_active, false) then 1.0
+    when v_prof.xp >= 400000 then 3.5
+    when v_prof.xp >= 150000 then 2.5
+    when v_prof.xp >= 60000 then 2.0
+    when v_prof.xp >= 20000 then 1.5
+    when v_prof.xp >= 5000 then 1.25
+    else 1.0
+  end;
+
+  if p_payout > p_wager and v_tier_mult > 1.0 then
+    v_final_payout := round(p_payout * v_tier_mult)::bigint;
+    v_buff_applied := true;
+    v_buff_note := format(' [⚡ %sx Tier Buff]', v_tier_mult);
+  else
+    v_final_payout := p_payout;
+    v_buff_applied := false;
+    v_buff_note := '';
+  end if;
+
   v_xp_gain := greatest(1, floor(p_wager * 0.25)::bigint);
   v_bal_after_wager := v_prof.balance - p_wager;
-  v_bal_final := v_bal_after_wager + p_payout;
+  v_bal_final := v_bal_after_wager + v_final_payout;
   v_suffix := case when p_round_id is not null and p_round_id <> '' then format(' (#%s)', p_round_id) else '' end;
 
   update public.vp_profiles
@@ -227,9 +252,9 @@ begin
         xp = xp + v_xp_gain,
         total_wagered = total_wagered + p_wager,
         games_played = games_played + 1,
-        total_earned = total_earned + p_payout,
-        total_won_from_games = total_won_from_games + p_payout,
-        biggest_win = greatest(biggest_win, p_payout),
+        total_earned = total_earned + v_final_payout,
+        total_won_from_games = total_won_from_games + v_final_payout,
+        biggest_win = greatest(biggest_win, v_final_payout),
         updated_at = now()
     where id = p_user_id
     returning * into v_prof;
@@ -240,11 +265,11 @@ begin
     format('Wager in %s%s', p_game_id, v_suffix), p_game_id
   );
 
-  if p_payout > 0 then
+  if v_final_payout > 0 then
     insert into public.vp_ledger (user_id, type, category, amount, balance_after, vault_after, description, game_id)
     values (
-      p_user_id, 'GAME_PAYOUT', 'game', p_payout, v_bal_final, v_prof.vault_balance,
-      format('Payout from %s%s', p_game_id, v_suffix), p_game_id
+      p_user_id, 'GAME_PAYOUT', 'game', v_final_payout, v_bal_final, v_prof.vault_balance,
+      format('Payout from %s%s%s', p_game_id, v_suffix, v_buff_note), p_game_id
     );
   end if;
 
@@ -260,7 +285,10 @@ begin
 
   return jsonb_build_object(
     'profile', row_to_json(v_prof),
-    'ledger', v_ledger
+    'ledger', v_ledger,
+    'effective_payout', v_final_payout,
+    'tier_multiplier', v_tier_mult,
+    'tier_buff_applied', v_buff_applied
   );
 end;
 $$;
@@ -354,7 +382,8 @@ create or replace function public.vp_settle_payout(
   p_game_id text,
   p_payout bigint,
   p_round_id text default null,
-  p_round_state jsonb default null
+  p_round_state jsonb default null,
+  p_apply_buff boolean default true
 )
 returns jsonb
 language plpgsql
@@ -363,8 +392,12 @@ set search_path = ''
 as $$
 declare
   v_prof public.vp_profiles%rowtype;
+  v_tier_mult numeric;
+  v_final_payout bigint;
+  v_buff_applied boolean;
   v_bal_final bigint;
   v_suffix text;
+  v_buff_note text;
   v_ledger jsonb;
 begin
   if p_payout is null or p_payout <= 0 then
@@ -376,22 +409,42 @@ begin
     raise exception 'PROFILE_NOT_FOUND';
   end if;
 
-  v_bal_final := v_prof.balance + p_payout;
+  v_tier_mult := case
+    when not coalesce(v_prof.tier_buff_active, false) then 1.0
+    when v_prof.xp >= 400000 then 3.5
+    when v_prof.xp >= 150000 then 2.5
+    when v_prof.xp >= 60000 then 2.0
+    when v_prof.xp >= 20000 then 1.5
+    when v_prof.xp >= 5000 then 1.25
+    else 1.0
+  end;
+
+  if coalesce(p_apply_buff, true) and v_tier_mult > 1.0 then
+    v_final_payout := round(p_payout * v_tier_mult)::bigint;
+    v_buff_applied := true;
+    v_buff_note := format(' [⚡ %sx Tier Buff]', v_tier_mult);
+  else
+    v_final_payout := p_payout;
+    v_buff_applied := false;
+    v_buff_note := '';
+  end if;
+
+  v_bal_final := v_prof.balance + v_final_payout;
   v_suffix := case when p_round_id is not null and p_round_id <> '' then format(' (#%s)', p_round_id) else '' end;
 
   update public.vp_profiles
     set balance = v_bal_final,
-        total_earned = total_earned + p_payout,
-        total_won_from_games = total_won_from_games + p_payout,
-        biggest_win = greatest(biggest_win, p_payout),
+        total_earned = total_earned + v_final_payout,
+        total_won_from_games = total_won_from_games + v_final_payout,
+        biggest_win = greatest(biggest_win, v_final_payout),
         updated_at = now()
     where id = p_user_id
     returning * into v_prof;
 
   insert into public.vp_ledger (user_id, type, category, amount, balance_after, vault_after, description, game_id)
   values (
-    p_user_id, 'GAME_PAYOUT', 'game', p_payout, v_bal_final, v_prof.vault_balance,
-    format('Payout from %s%s', p_game_id, v_suffix), p_game_id
+    p_user_id, 'GAME_PAYOUT', 'game', v_final_payout, v_bal_final, v_prof.vault_balance,
+    format('Payout from %s%s%s', p_game_id, v_suffix, v_buff_note), p_game_id
   );
 
   if p_round_id is not null and p_round_id <> '' and p_round_state is not null then
@@ -414,10 +467,13 @@ begin
 
   return jsonb_build_object(
     'profile', row_to_json(v_prof),
-    'ledger', v_ledger
+    'ledger', v_ledger,
+    'effective_payout', v_final_payout,
+    'tier_multiplier', v_tier_mult,
+    'tier_buff_applied', v_buff_applied
   );
 end;
 $$;
 
-revoke all on function public.vp_settle_payout(uuid, text, bigint, text, jsonb) from public, anon, authenticated;
-grant execute on function public.vp_settle_payout(uuid, text, bigint, text, jsonb) to service_role;
+revoke all on function public.vp_settle_payout(uuid, text, bigint, text, jsonb, boolean) from public, anon, authenticated;
+grant execute on function public.vp_settle_payout(uuid, text, bigint, text, jsonb, boolean) to service_role;

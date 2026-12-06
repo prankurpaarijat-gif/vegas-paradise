@@ -131,6 +131,11 @@ export function mount(container, host, game) {
   rebetBtn.className = 'btn btn-outline';
   rebetBtn.textContent = 'Rebet (R)';
 
+  const doubleBetBtn = document.createElement('button');
+  doubleBetBtn.type = 'button';
+  doubleBetBtn.className = 'btn btn-outline';
+  doubleBetBtn.textContent = '2× Double (D)';
+
   const clearBtn = document.createElement('button');
   clearBtn.type = 'button';
   clearBtn.className = 'btn btn-ghost';
@@ -141,7 +146,7 @@ export function mount(container, host, game) {
   dealBtn.className = 'btn btn-gold btn-lg';
   dealBtn.textContent = 'DEAL (Enter)';
 
-  actionBtns.append(rebetBtn, clearBtn, dealBtn);
+  actionBtns.append(rebetBtn, doubleBetBtn, clearBtn, dealBtn);
   controls.append(chipRack.el, actionBtns);
 
   // Live Road Bead Scoreboard
@@ -166,6 +171,7 @@ export function mount(container, host, game) {
     stakePill.textContent = `Total Bet: ${formatPP(stake)}`;
     dealBtn.disabled = dealing || stake < game.minBet;
     rebetBtn.disabled = dealing || !lastBets;
+    doubleBetBtn.disabled = dealing || stake <= 0;
     clearBtn.disabled = dealing || stake === 0;
 
     for (const sp of SPOTS) {
@@ -236,6 +242,7 @@ export function mount(container, host, game) {
     dealing = true;
     const roundBets = { ...bets };
     lastBets = { ...bets };
+    dealBtn.textContent = 'DEALING...';
     renderBets();
 
     pCards.textContent = '';
@@ -279,7 +286,7 @@ export function mount(container, host, game) {
             bSum = (bSum + baccaratCardVal(step.card.rank)) % 10;
             bScore.textContent = String(bSum);
           }
-        }, idx * 260);
+        }, idx * 150);
       });
 
       schedule(() => {
@@ -291,11 +298,12 @@ export function mount(container, host, game) {
         bannerTitle.textContent = `${res.natural ? '★ NATURAL • ' : '★ '}${titleMap[res.outcome]} ★`;
 
         if (res.net > 0) {
+          const buffTag = res.tierBuffApplied ? ` · ⚡ ${res.tierMultiplier}x BUFF` : '';
           bannerSub.style.color = '#22ff88';
-          bannerSub.textContent = `JACKPOT! +${formatPP(res.net)} net (+${formatPP(res.payout)} return)`;
+          bannerSub.textContent = `JACKPOT! +${formatPP(res.net)} net (+${formatPP(res.payout)} return${buffTag})`;
           host.sound?.playWinFanfare();
           spawnWinConfetti(feltStage);
-          host.toast(`Baccarat win! +${formatPP(res.payout)}`);
+          host.toast(`Baccarat win! +${formatPP(res.payout)}${buffTag}`);
         } else if (res.net === 0) {
           bannerSub.style.color = '#fff0a8';
           bannerSub.textContent = 'Push — Bet Returned';
@@ -314,10 +322,12 @@ export function mount(container, host, game) {
 
         bets = {};
         dealing = false;
+        dealBtn.textContent = 'DEAL (Enter)';
         renderBets();
-      }, steps.length * 260 + 180);
+      }, steps.length * 150 + 110);
     } catch (err) {
       dealing = false;
+      dealBtn.textContent = 'DEAL (Enter)';
       renderBets();
       host.toast(err.message, true);
     }
@@ -331,6 +341,26 @@ export function mount(container, host, game) {
       return;
     }
     bets = { ...lastBets };
+    host.sound?.playChipClack(true);
+    renderBets();
+  });
+
+  doubleBetBtn.addEventListener('click', () => {
+    if (dealing) return;
+    const stake = totalStake();
+    if (stake <= 0) return;
+    const doubledTotal = stake * 2;
+    if (doubledTotal > host.getBalance()) {
+      host.toast('Insufficient active chips to double bet.', true);
+      return;
+    }
+    if (doubledTotal > game.maxBet) {
+      host.toast(`Doubled stake exceeds max bet (${formatPP(game.maxBet)}).`, true);
+      return;
+    }
+    for (const k of Object.keys(bets)) {
+      bets[k] = bets[k] * 2;
+    }
     host.sound?.playChipClack(true);
     renderBets();
   });
@@ -353,6 +383,8 @@ export function mount(container, host, game) {
       }
     } else if (e.key === 'r' || e.key === 'R') {
       rebetBtn.click();
+    } else if (e.key === 'd' || e.key === 'D') {
+      doubleBetBtn.click();
     } else if (e.key === 'c' || e.key === 'C') {
       clearBtn.click();
     } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
@@ -360,13 +392,6 @@ export function mount(container, host, game) {
     }
   };
   window.addEventListener('keydown', onKeyDown);
-
-  host
-    .request('/api/play/golden-baccarat/shoe', { method: 'GET' })
-    .then((info) => {
-      shoePill.textContent = `Shoe: ${info.cardsLeft}`;
-    })
-    .catch(() => {});
 
   renderBets();
 

@@ -2915,6 +2915,130 @@ body[data-device='tablet'] .royal-hands-area {
   grid-template-columns: 1fr;
 }
 
+/* =========================================================================
+   Visual Luxury Polish, Snappy Press Feedback, Stage Loader & Tier Buff UI
+   ========================================================================= */
+
+html,
+body {
+  overflow-x: hidden;
+}
+
+.main-content,
+.stage-shell,
+.glass-card {
+  min-width: 0;
+}
+
+.btn,
+.pill,
+.chip-btn,
+.audio-pill,
+.daily-pill,
+.tier-buff-pill,
+.royal-spot,
+.mine-tile,
+.keno-cell,
+.roul-num,
+.casino-chip-btn,
+.game-card {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.btn:active:not(:disabled),
+.pill:active:not(:disabled),
+.tier-buff-pill:active,
+.royal-spot:active,
+.mine-tile:active:not(:disabled),
+.keno-cell:active:not(:disabled),
+.roul-num:active,
+.casino-chip-btn:active {
+  transform: scale(0.96);
+}
+
+.btn-gold {
+  box-shadow: 0 6px 20px rgba(212, 175, 55, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.btn-gold:hover:not(:disabled) {
+  box-shadow: 0 8px 26px rgba(245, 197, 66, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.game-card:hover {
+  border-color: rgba(245, 197, 66, 0.65);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55), 0 0 22px rgba(212, 175, 55, 0.16);
+}
+
+.tier-buff-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 85, 247, 0.45);
+  background: rgba(20, 16, 36, 0.9);
+  color: #e9d5ff;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.1s ease, border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
+}
+
+.tier-buff-pill.active {
+  border-color: #facc15;
+  background: linear-gradient(135deg, rgba(245, 197, 66, 0.28), rgba(16, 185, 129, 0.24));
+  color: #fef08a;
+  box-shadow: 0 0 18px rgba(245, 197, 66, 0.45), inset 0 0 12px rgba(34, 255, 136, 0.2);
+}
+
+.tier-buff-pill.active .buff-bolt {
+  animation: boltPulse 0.9s ease-in-out infinite alternate;
+}
+
+@keyframes boltPulse {
+  from { transform: scale(1); filter: drop-shadow(0 0 4px #facc15); }
+  to { transform: scale(1.22); filter: drop-shadow(0 0 10px #22ff88); }
+}
+
+.vip-buff-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 6px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.12), rgba(212, 175, 55, 0.1));
+  border: 1px solid rgba(212, 175, 55, 0.35);
+}
+
+.stage-loading-skeleton {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--gold-bright);
+  font-size: 0.94rem;
+}
+
+.stage-spinner {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 3px solid rgba(212, 175, 55, 0.22);
+  border-top-color: var(--gold-bright);
+  animation: spinFast 0.6s linear infinite;
+}
+
+@keyframes spinFast {
+  to { transform: rotate(360deg); }
+}
+
 /* Phone Mode: compact single-column thumb-friendly casino + bottom bar */
 body[data-device='phone'] .app-shell {
   max-width: 520px;
@@ -2926,9 +3050,9 @@ body[data-device='phone'] .app-shell {
 
 body[data-device='phone'] .topbar {
   height: auto;
-  min-height: 58px;
-  padding: 8px 12px;
-  gap: 8px;
+  min-height: 54px;
+  padding: 8px 10px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
@@ -2943,7 +3067,7 @@ body[data-device='phone'] .player-name {
 }
 
 body[data-device='phone'] .brand-title {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   letter-spacing: 0.08em;
 }
 
@@ -2951,16 +3075,19 @@ body[data-device='phone'] .topbar-wallet {
   order: 3;
   width: 100%;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 body[data-device='phone'] .wallet-pill {
-  padding: 5px 10px;
-  font-size: 0.8rem;
+  padding: 5px 8px;
+  font-size: 0.76rem;
 }
 
-body[data-device='phone'] .daily-pill {
-  padding: 6px 10px;
-  font-size: 0.74rem;
+body[data-device='phone'] .daily-pill,
+body[data-device='phone'] .tier-buff-pill {
+  padding: 5px 9px;
+  font-size: 0.7rem;
 }
 
 body[data-device='phone'] .workspace-body {
@@ -2970,7 +3097,7 @@ body[data-device='phone'] .workspace-body {
 body[data-device='phone'] .sidebar {
   display: none;
   position: fixed;
-  top: 58px;
+  top: 56px;
   left: 0;
   bottom: 64px;
   width: 260px;
@@ -2986,11 +3113,11 @@ body[data-device='phone'] .mobile-only {
 }
 
 body[data-device='phone'] .main-content {
-  padding: 12px 12px 84px;
+  padding: 10px 10px 84px;
 }
 
 body[data-device='phone'] .stage-shell {
-  padding: 12px;
+  padding: 10px;
 }
 
 body[data-device='phone'] .hero-banner,
@@ -2998,18 +3125,118 @@ body[data-device='phone'] .cards-grid.two-col,
 body[data-device='phone'] .cards-grid.three-col,
 body[data-device='phone'] .games-grid,
 body[data-device='phone'] .roulette-layout,
-body[data-device='phone'] .royal-hands-area,
-body[data-device='phone'] .blackjack-felt,
-body[data-device='phone'] .royal-bet-grid {
+body[data-device='phone'] .blackjack-felt {
   grid-template-columns: 1fr;
 }
 
 body[data-device='phone'] .hero-banner {
-  padding: 16px;
+  padding: 14px;
 }
 
 body[data-device='phone'] .hero-net-worth {
-  font-size: 1.65rem;
+  font-size: 1.6rem;
+}
+
+body[data-device='phone'] .royal-felt-stage {
+  padding: 10px;
+  gap: 10px;
+  border-radius: 16px;
+}
+
+/* Keep Baccarat/Hand comparison compact & side-by-side on Phone without vertical overflow */
+body[data-device='phone'] .royal-hands-area {
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 10px 8px;
+  min-height: 132px;
+}
+
+body[data-device='phone'] .royal-hand-header {
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+body[data-device='phone'] .royal-score-pill {
+  padding: 1px 8px;
+  font-size: 0.82rem;
+}
+
+body[data-device='phone'] .royal-cards-row {
+  gap: 4px;
+  min-height: 76px;
+}
+
+/* Ergonomic 2-row Phone betting felt for Baccarat & Craps (5 spots -> 2 top + 3 bottom) */
+body[data-device='phone'] .royal-bet-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(2),
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(4) {
+  grid-column: span 3;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(1) {
+  grid-column: span 2;
+  order: 3;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(3) {
+  grid-column: span 2;
+  order: 4;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(5) {
+  grid-column: span 2;
+  order: 5;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(2) {
+  order: 1;
+}
+
+body[data-device='phone'] .royal-bet-grid > .royal-spot:nth-child(4) {
+  order: 2;
+}
+
+body[data-device='phone'] .royal-spot {
+  min-height: 78px;
+  padding: 8px 4px;
+  border-radius: 10px;
+}
+
+body[data-device='phone'] .royal-spot-title {
+  font-size: 0.74rem;
+}
+
+body[data-device='phone'] .royal-spot-odds {
+  font-size: 0.64rem;
+}
+
+body[data-device='phone'] .royal-spot-chips {
+  min-height: 32px;
+  margin-top: 4px;
+}
+
+body[data-device='phone'] .royal-controls {
+  flex-direction: column;
+  align-items: stretch;
+  padding: 10px;
+  gap: 10px;
+}
+
+body[data-device='phone'] .chips-rack {
+  justify-content: center;
+  gap: 6px;
+}
+
+body[data-device='phone'] .casino-chip-btn {
+  width: 42px;
+  height: 42px;
+  font-size: 0.72rem;
 }
 
 body[data-device='phone'] .game-controls-row {
@@ -3020,16 +3247,19 @@ body[data-device='phone'] .game-controls-row {
 
 body[data-device='phone'] .btn-row {
   width: 100%;
+  flex-wrap: wrap;
 }
 
 body[data-device='phone'] .btn-row .btn,
 body[data-device='phone'] .game-controls-row > .btn {
-  flex: 1 1 auto;
-  min-height: 46px;
+  flex: 1 1 42%;
+  min-height: 44px;
+  padding: 8px 10px;
+  font-size: 0.82rem;
 }
 
 body[data-device='phone'] .mines-grid {
-  max-width: 340px;
+  max-width: 330px;
   gap: 6px;
 }
 
@@ -3039,12 +3269,81 @@ body[data-device='phone'] .mine-tile {
 }
 
 body[data-device='phone'] .playing-card {
-  width: 56px;
-  height: 82px;
+  width: 48px;
+  height: 70px;
+  padding: 4px;
+  border-radius: 7px;
+}
+
+body[data-device='phone'] .playing-card.third {
+  margin-left: 6px;
+}
+
+body[data-device='phone'] .card-corner {
+  font-size: 0.66rem;
+}
+
+body[data-device='phone'] .card-suit {
+  font-size: 1.05rem;
+}
+
+body[data-device='phone'] .slots-cabinet-pro {
+  padding: 8px;
+}
+
+body[data-device='phone'] .slots-reels-frame {
+  gap: 4px;
+}
+
+body[data-device='phone'] .reel-glyph {
+  font-size: 1.55rem;
+}
+
+body[data-device='phone'] .reel-sym-tag {
+  font-size: 0.48rem;
+}
+
+body[data-device='phone'] .roulette-wheel-box {
+  width: 240px;
+  height: 240px;
+}
+
+body[data-device='phone'] .roulette-canvas {
+  width: 240px;
+  height: 240px;
 }
 
 body[data-device='phone'] .roulette-board {
   grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+body[data-device='phone'] .fortune-wheel-stage {
+  width: 280px;
+}
+
+body[data-device='phone'] .crash-canvas-shell {
+  min-height: 190px;
+}
+
+body[data-device='phone'] .crash-canvas {
+  height: 190px;
+}
+
+body[data-device='phone'] .plinko-bucket {
+  font-size: 0.56rem;
+  padding: 4px 1px;
+}
+
+body[data-device='phone'] .hilo-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+body[data-device='phone'] .hilo-choices .btn {
+  padding: 8px 4px;
+  font-size: 0.74rem;
 }
 
 body[data-device='phone'] .keno-board {

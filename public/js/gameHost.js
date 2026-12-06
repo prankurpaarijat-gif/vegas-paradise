@@ -14,6 +14,19 @@ export class VegasGameHost {
     this.sound = sound || null;
     this._activeCleanup = null;
     this._activeGameId = null;
+    this._moduleCache = new Map();
+    this._mountSeq = 0;
+  }
+
+  prefetchGame(game) {
+    if (!game?.modulePath || (game.status !== 'active' && game.status !== 'beta')) return;
+    if (!this._moduleCache.has(game.modulePath)) {
+      const p = import(game.modulePath).catch(() => {
+        this._moduleCache.delete(game.modulePath);
+        return null;
+      });
+      this._moduleCache.set(game.modulePath, p);
+    }
   }
 
   getBalance() {
@@ -63,6 +76,7 @@ export class VegasGameHost {
   }
 
   unmount() {
+    this._mountSeq += 1;
     if (typeof this._activeCleanup === 'function') {
       try {
         this._activeCleanup();
@@ -75,11 +89,14 @@ export class VegasGameHost {
 
   async mountGame(game, container) {
     this.unmount();
+    const seq = this._mountSeq;
     if (!game || (game.status !== 'active' && game.status !== 'beta')) {
       throw new Error(`${game?.name || 'Game'} is not active yet (${game?.status || 'unknown'}).`);
     }
-    const mod = await import(game.modulePath);
-    if (typeof mod.mount !== 'function') {
+    this.prefetchGame(game);
+    const mod = await this._moduleCache.get(game.modulePath);
+    if (this._mountSeq !== seq) return;
+    if (!mod || typeof mod.mount !== 'function') {
       throw new Error(`Game module ${game.modulePath} must export a mount(container, host) function.`);
     }
     container.textContent = '';

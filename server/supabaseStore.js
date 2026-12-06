@@ -320,6 +320,7 @@ export class SupabaseStore {
         lastDailyClaimAt: p.last_daily_claim_at,
         redeemedPromos: Array.isArray(p.redeemed_promos) ? p.redeemed_promos : [],
         waitlistedGames: Array.isArray(p.waitlisted_games) ? p.waitlisted_games : [],
+        tierBuffActive: Boolean(p.tier_buff_active),
         createdAt: p.created_at,
         updatedAt: p.updated_at,
       },
@@ -370,6 +371,16 @@ export class SupabaseStore {
       description: 'Bankroll Reset to 10,000 PP',
     });
     return this.getSnapshot(userId);
+  }
+
+  async setTierBuff(active = null, userId) {
+    let nextActive = typeof active === 'boolean' ? active : null;
+    if (nextActive === null) {
+      const p = await this._getProfileRow(userId);
+      nextActive = !Boolean(p.tier_buff_active);
+    }
+    await this._patchProfile(userId, { tier_buff_active: nextActive });
+    return { tierBuffActive: nextActive, snapshot: await this.getSnapshot(userId) };
   }
 
   async claimDaily(userId, nowMs = Date.now()) {
@@ -551,6 +562,9 @@ export class SupabaseStore {
       },
     });
     return {
+      effectivePayout: Number(res.effective_payout ?? payout),
+      tierMultiplier: Number(res.tier_multiplier ?? 1),
+      tierBuffApplied: Boolean(res.tier_buff_applied),
       snapshot: this._buildSnapshot(res.profile, res.ledger || []),
     };
   }
@@ -578,7 +592,7 @@ export class SupabaseStore {
     };
   }
 
-  async settlePayout({ gameId, amount, roundId = null, roundState = null }, userId) {
+  async settlePayout({ gameId, amount, roundId = null, roundState = null, applyBuff = true }, userId) {
     if (!Number.isInteger(amount) || amount <= 0) {
       throw new PointError('INVALID_AMOUNT', 'payout amount must be a positive integer');
     }
@@ -590,9 +604,13 @@ export class SupabaseStore {
         p_payout: amount,
         p_round_id: roundId,
         p_round_state: roundState,
+        p_apply_buff: applyBuff,
       },
     });
     return {
+      effectivePayout: Number(res.effective_payout ?? amount),
+      tierMultiplier: Number(res.tier_multiplier ?? 1),
+      tierBuffApplied: Boolean(res.tier_buff_applied),
       snapshot: this._buildSnapshot(res.profile, res.ledger || []),
     };
   }

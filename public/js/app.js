@@ -239,6 +239,15 @@ function renderHeaderAndSidebar() {
     dailyText.textContent = `Next: ${fmtCooldown(daily.cooldownRemainingMs)}`;
   }
 
+  const buffBtn = document.getElementById('hdr-tier-buff-btn');
+  const buffText = document.getElementById('hdr-tier-buff-text');
+  if (buffBtn && buffText) {
+    const active = Boolean(profile.tierBuffActive);
+    const mult = vip.current.dailyMultiplier;
+    buffBtn.classList.toggle('active', active);
+    buffText.textContent = active ? `${mult}x BUFF ON` : `Buff: OFF (${mult}x)`;
+  }
+
   document.getElementById('side-vip-name').textContent = vip.current.name;
   document.getElementById('side-xp-text').textContent = `${profile.xp.toLocaleString('en-US')} XP`;
   document.getElementById('side-vip-progress').style.width = `${Math.round(vip.progress * 100)}%`;
@@ -302,11 +311,13 @@ async function launchGame(game) {
   switchView('games');
   const mountEl = document.getElementById('game-stage-mount');
   const toolbar = document.getElementById('game-stage-toolbar');
+  const shell = document.getElementById('game-stage-shell');
   mountEl.classList.remove('stage-placeholder');
   toolbar.classList.remove('hidden');
+  mountEl.innerHTML = `<div class="stage-loading-skeleton"><div class="stage-spinner"></div><div>Opening <strong>${game.name}</strong>...</div></div>`;
+  shell.scrollIntoView({ behavior: 'smooth', block: 'start' });
   try {
     await gameHost.mountGame(game, mountEl);
-    document.getElementById('game-stage-shell').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
     leaveGameStage();
     toast(err.message, true);
@@ -341,6 +352,11 @@ function renderGameGrid(container, gamesList) {
     card.tabIndex = 0;
     const onSelect = () => (isLive ? launchGame(game) : openGameModal(game));
     card.addEventListener('click', onSelect);
+    if (isLive) {
+      const preload = () => gameHost.prefetchGame(game);
+      card.addEventListener('pointerenter', preload, { once: true, passive: true });
+      card.addEventListener('touchstart', preload, { once: true, passive: true });
+    }
     card.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
@@ -438,7 +454,20 @@ function renderVip() {
     heroCrest.appendChild(createTierCrestEl(vip.current.id, 72));
   }
 
+  const vipBuffBtn = document.getElementById('vip-tier-buff-btn');
+  const vipBuffHeadline = document.getElementById('vip-buff-headline');
+  if (vipBuffBtn && vipBuffHeadline) {
+    const buffOn = Boolean(profile.tierBuffActive);
+    const mult = vip.current.dailyMultiplier;
+    vipBuffHeadline.textContent = `Tier Buff (${mult}x Winning Payouts · Losses Unchanged)`;
+    vipBuffBtn.textContent = buffOn ? `⚡ ${mult}x Buff ACTIVE (Tap to Disable)` : `⚡ Activate ${mult}x Tier Buff`;
+    vipBuffBtn.className = buffOn ? 'btn btn-gold tier-buff-active-btn' : 'btn btn-outline';
+  }
+
   const grid = document.getElementById('vip-tiers-grid');
+  const vipKey = `${vip.current.id}:${state.vipTiers.length}`;
+  if (grid.dataset.renderKey === vipKey) return;
+  grid.dataset.renderKey = vipKey;
   grid.textContent = '';
   for (const tier of state.vipTiers) {
     const unlocked = profile.xp >= tier.minXp;
@@ -940,6 +969,37 @@ async function handleClaimDaily() {
   }
 }
 
+async function handleToggleTierBuff() {
+  if (!state.snapshot) return;
+  const nextVal = !Boolean(state.snapshot.profile.tierBuffActive);
+  state.snapshot.profile.tierBuffActive = nextVal;
+  renderHeaderAndSidebar();
+  if (state.activeView === 'vip') renderVip();
+  try {
+    const res = await apiFetch('/api/profile/tier-buff', {
+      method: 'POST',
+      body: { active: nextVal },
+    });
+    applyStatePayload(res);
+    renderAll();
+    const mult = state.snapshot.vip.current.dailyMultiplier;
+    if (res.tierBuffActive) {
+      soundEngine.playGemChime(3);
+      toast(
+        mult > 1
+          ? `⚡ Tier Buff ACTIVE! Wins ×${mult} (losses stay 1x)`
+          : '⚡ Tier Buff armed! Reach Silver (5,000 XP) for 1.25x win boost'
+      );
+    } else {
+      toast('Tier Buff turned OFF.');
+    }
+  } catch (err) {
+    state.snapshot.profile.tierBuffActive = !nextVal;
+    renderHeaderAndSidebar();
+    toast(err.message, true);
+  }
+}
+
 async function handleRedeemPromo(code) {
   const trimmed = String(code || '').trim();
   if (!trimmed) return;
@@ -1010,6 +1070,8 @@ function bindEvents() {
   });
 
   document.getElementById('hdr-daily-btn').addEventListener('click', handleClaimDaily);
+  document.getElementById('hdr-tier-buff-btn')?.addEventListener('click', handleToggleTierBuff);
+  document.getElementById('vip-tier-buff-btn')?.addEventListener('click', handleToggleTierBuff);
   document.getElementById('lobby-claim-daily').addEventListener('click', handleClaimDaily);
   document.getElementById('card-daily-btn').addEventListener('click', handleClaimDaily);
 
@@ -1382,15 +1444,15 @@ function startVegasAmbientCanvas() {
   window.addEventListener('resize', resize);
   resize();
 
-  const particles = Array.from({ length: 44 }, (_, i) => {
+  const particles = Array.from({ length: 32 }, (_, i) => {
     const isSuit = i % 5 === 0;
     return {
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
-      r: isSuit ? 13 + Math.random() * 9 : 1.5 + Math.random() * 3.5,
+      r: isSuit ? 13 + Math.random() * 8 : 1.6 + Math.random() * 3.2,
       vy: -(0.22 + Math.random() * 0.55),
       vx: (Math.random() - 0.5) * 0.3,
-      alpha: 0.12 + Math.random() * 0.42,
+      alpha: 0.14 + Math.random() * 0.4,
       pulse: Math.random() * Math.PI * 2,
       color: palette[i % palette.length],
       suit: isSuit ? glyphs[i % glyphs.length] : null,
@@ -1399,8 +1461,12 @@ function startVegasAmbientCanvas() {
 
   function frame() {
     if (fxEnabled) {
+      const isPhone = document.body.dataset.device === 'phone';
+      const limit = isPhone ? 16 : particles.length;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      for (const p of particles) {
+      ctx.shadowBlur = 0;
+      for (let i = 0; i < limit; i++) {
+        const p = particles[i];
         p.y += p.vy;
         p.x += p.vx;
         p.pulse += 0.03;
@@ -1410,12 +1476,8 @@ function startVegasAmbientCanvas() {
         }
         if (p.x < -30) p.x = canvas.width + 20;
         if (p.x > canvas.width + 30) p.x = -20;
-        const a = p.alpha * (0.6 + 0.4 * Math.sin(p.pulse));
-        ctx.save();
-        ctx.globalAlpha = a;
+        ctx.globalAlpha = p.alpha * (0.6 + 0.4 * Math.sin(p.pulse));
         ctx.fillStyle = p.color;
-        ctx.shadowColor = p.color;
-        ctx.shadowBlur = 12;
         if (p.suit) {
           ctx.font = `bold ${p.r}px serif`;
           ctx.fillText(p.suit, p.x, p.y);
@@ -1424,8 +1486,8 @@ function startVegasAmbientCanvas() {
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
     }
     requestAnimationFrame(frame);
   }

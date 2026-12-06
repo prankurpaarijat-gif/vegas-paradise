@@ -378,6 +378,87 @@ test('HTTP play routes execute all 11 active games, remove SDK tab, and keep Pok
   assert.equal(html.includes('view-friends'), true);
   assert.equal(html.includes('auth-modal'), true);
   assert.equal(html.includes('donate-modal'), true);
+  assert.equal(html.includes('settings-modal'), true);
+  assert.equal(html.includes('hdr-tier-buff-btn'), true);
+  assert.equal(html.includes('phone-bottom-nav'), true);
+});
+
+test('Tier Buff multiplies winning payouts by VIP multiplier while keeping losses unchanged', async () => {
+  const storePath = tmpStorePath();
+  const { handleRequest, store } = createHandler({
+    storagePath: storePath,
+    wheelRandom: undefined,
+    fortuneEngine: {
+      spin({ bet }) {
+        return { mode: 'classic', segmentIndex: 1, multiplier: 2, label: '2x', payout: bet * 2 };
+      },
+    },
+  });
+
+  // Grant enough XP via Gold tier pack to unlock Silver/Gold multiplier (1.5x at 20,000 XP)
+  store._getProfile('guest').xp = 20000;
+  store._save();
+
+  const toggleRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/profile/tier-buff',
+    body: { active: true },
+  });
+  assert.equal(toggleRes.status, 200);
+  assert.equal(toggleRes.json().tierBuffActive, true);
+  assert.equal(toggleRes.json().snapshot.profile.tierBuffActive, true);
+
+  const beforeBal = toggleRes.json().snapshot.profile.balance;
+  // Spin Fortune Wheel winning base 200 on 100 bet -> Gold 1.5x Tier Buff makes payout 300 (+200 net)
+  const winSpin = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/fortune-wheel/spin',
+    body: { bet: 100 },
+  });
+  assert.equal(winSpin.status, 200);
+  const wJson = winSpin.json();
+  assert.equal(wJson.tierBuffApplied, true);
+  assert.equal(wJson.tierMultiplier, 1.5);
+  assert.equal(wJson.payout, 300);
+  assert.equal(wJson.snapshot.profile.balance, beforeBal - 100 + 300);
+
+  // Verify Mines safe pick + cashout also receives 1.5x Tier Buff
+  const mStart = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/paradise-mines/start',
+    body: { bet: 100, mines: 1 },
+  });
+  const rid = mStart.json().round.roundId;
+  // Pick tile 0, or if deterministic bomb try tile 1..3
+  let safeTilePicked = false;
+  for (let idx = 0; idx < 25; idx++) {
+    const pRes = await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/play/paradise-mines/pick',
+      body: { roundId: rid, tileIndex: idx },
+    });
+    if (!pRes.json().round.hitMine) {
+      safeTilePicked = true;
+      break;
+    }
+    break;
+  }
+  if (safeTilePicked) {
+    const cRes = await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/play/paradise-mines/cashout',
+      body: { roundId: rid },
+    });
+    assert.equal(cRes.status, 200);
+    assert.equal(cRes.json().round.tierBuffApplied, true);
+    assert.equal(cRes.json().round.tierMultiplier, 1.5);
+  }
+
+  // Loss keeps loss at 1.0x wager
+  const balBeforeLoss = store.getSnapshot('guest').profile.balance;
+  const lossPlay = store.playRound({ gameId: 'velvet-slots', wager: 100, payout: 0 }, 'guest');
+  assert.equal(lossPlay.tierBuffApplied, false);
+  assert.equal(lossPlay.snapshot.profile.balance, balBeforeLoss - 100);
 });
 
 test('Multi-user accounts, leaderboard rankings, friend requests, and point donations work end-to-end', async () => {

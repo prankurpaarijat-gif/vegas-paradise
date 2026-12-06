@@ -66,6 +66,7 @@ function createDefaultProfile(id = 'guest', displayName = 'High Roller', extra =
     lastDailyClaimAt: null,
     redeemedPromos: [],
     waitlistedGames: [],
+    tierBuffActive: false,
     createdAt: now,
     updatedAt: now,
     ledger: [
@@ -214,6 +215,7 @@ export class PointsEngine {
         lastDailyClaimAt: profile.lastDailyClaimAt,
         redeemedPromos: [...profile.redeemedPromos],
         waitlistedGames: [...profile.waitlistedGames],
+        tierBuffActive: Boolean(profile.tierBuffActive),
         createdAt: profile.createdAt,
         updatedAt: profile.updatedAt,
       },
@@ -409,6 +411,15 @@ export class PointsEngine {
     return { transaction: tx, snapshot: this.getSnapshot(profileId) };
   }
 
+  setTierBuff(active = null, profileId = this.state.activeProfileId) {
+    const profile = this._getProfile(profileId);
+    const nextActive = typeof active === 'boolean' ? active : !Boolean(profile.tierBuffActive);
+    profile.tierBuffActive = nextActive;
+    profile.updatedAt = new Date().toISOString();
+    this._save();
+    return { tierBuffActive: nextActive, snapshot: this.getSnapshot(profileId) };
+  }
+
   toggleGameWaitlist(gameId, profileId = this.state.activeProfileId) {
     const profile = this._getProfile(profileId);
     const idx = profile.waitlistedGames.indexOf(gameId);
@@ -460,32 +471,43 @@ export class PointsEngine {
   /**
    * Future Game SDK Hook: Credit a payout when a game round settles.
    */
-  settlePayout({ gameId, amount, roundId = null }, profileId = this.state.activeProfileId) {
+  settlePayout({ gameId, amount, roundId = null, applyBuff = true }, profileId = this.state.activeProfileId) {
     this._assertPositiveInt(amount, 'payout amount');
     if (!gameId) {
       throw new PointError('INVALID_GAME', 'gameId is required for payout');
     }
     const profile = this._getProfile(profileId);
-    profile.balance += amount;
-    profile.totalEarned += amount;
-    profile.totalWonFromGames = (profile.totalWonFromGames || 0) + amount;
-    profile.biggestWin = Math.max(profile.biggestWin || 0, amount);
+    const vip = computeVipTier(profile.xp);
+    const tierMult = profile.tierBuffActive ? vip.current.dailyMultiplier : 1.0;
+    const buffApplied = Boolean(applyBuff && tierMult > 1.0);
+    const effectivePayout = buffApplied ? Math.round(amount * tierMult) : amount;
+    const buffNote = buffApplied ? ` [⚡ ${tierMult}x Tier Buff]` : '';
+    profile.balance += effectivePayout;
+    profile.totalEarned += effectivePayout;
+    profile.totalWonFromGames = (profile.totalWonFromGames || 0) + effectivePayout;
+    profile.biggestWin = Math.max(profile.biggestWin || 0, effectivePayout);
     const tx = this._recordTx(profile, {
       type: 'GAME_PAYOUT',
       category: 'game',
-      amount,
+      amount: effectivePayout,
       gameId,
-      description: `Payout from ${gameId}${roundId ? ` (#${roundId})` : ''}`,
+      description: `Payout from ${gameId}${roundId ? ` (#${roundId})` : ''}${buffNote}`,
     });
-    return { transaction: tx, snapshot: this.getSnapshot(profileId) };
+    return {
+      transaction: tx,
+      effectivePayout,
+      tierMultiplier: tierMult,
+      tierBuffApplied: buffApplied,
+      snapshot: this.getSnapshot(profileId),
+    };
   }
 
   playRound({ gameId, wager, payout = 0, roundId = null }, profileId = this.state.activeProfileId) {
     const res = this.placeWager({ gameId, amount: wager, roundId }, profileId);
     if (payout > 0) {
-      return this.settlePayout({ gameId, amount: payout, roundId }, profileId);
+      return this.settlePayout({ gameId, amount: payout, roundId, applyBuff: payout > wager }, profileId);
     }
-    return res;
+    return { ...res, effectivePayout: 0, tierMultiplier: 1.0, tierBuffApplied: false };
   }
 
   resetActiveProfile(profileId = this.state.activeProfileId) {
