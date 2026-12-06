@@ -135,7 +135,7 @@ export function mount(container, host, game) {
           if (idx === dealSeq.length - 1) {
             finalizeRoundRender();
           }
-        }, idx * 210);
+        }, idx * 120);
         timers.push(t);
       });
     } else {

@@ -559,29 +559,42 @@ export class SupabaseStore {
     return this.playRound({ gameId, wager: amount, payout: 0, roundId }, userId);
   }
 
-  async settlePayout({ gameId, amount, roundId = null }, userId) {
-    if (!Number.isInteger(amount) || amount <= 0) throw new PointError('INVALID_AMOUNT', 'payout amount must be a positive integer');
-    const p = await this._getProfileRow(userId);
-    const nextBalance = Number(p.balance) + amount;
-    const [updatedProfile, tx] = await Promise.all([
-      this._patchProfile(userId, {
-        balance: nextBalance,
-        total_earned: Number(p.total_earned) + amount,
-        total_won_from_games: Number(p.total_won_from_games || 0) + amount,
-        biggest_win: Math.max(Number(p.biggest_win || 0), amount),
-      }),
-      this._insertLedger(userId, {
-        type: 'GAME_PAYOUT',
-        category: 'game',
-        amount,
-        balanceAfter: nextBalance,
-        vaultAfter: Number(p.vault_balance),
-        gameId,
-        description: `Payout from ${gameId}${roundId ? ` (#${roundId})` : ''}`,
-      }),
-    ]);
-    const ledgerRows = await this._rest(`/vp_ledger?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`);
-    return { transaction: tx, snapshot: this._buildSnapshot(updatedProfile, ledgerRows) };
+  async startRoundSession({ gameId, wager, roundId, roundState }, userId) {
+    if (!Number.isInteger(wager) || wager <= 0) {
+      throw new PointError('INVALID_AMOUNT', 'wager amount must be a positive integer');
+    }
+    const res = await this._rest('/rpc/vp_start_round', {
+      method: 'POST',
+      body: {
+        p_user_id: userId,
+        p_game_id: gameId,
+        p_wager: wager,
+        p_round_id: roundId,
+        p_round_state: roundState,
+      },
+    });
+    return {
+      snapshot: this._buildSnapshot(res.profile, res.ledger || []),
+    };
+  }
+
+  async settlePayout({ gameId, amount, roundId = null, roundState = null }, userId) {
+    if (!Number.isInteger(amount) || amount <= 0) {
+      throw new PointError('INVALID_AMOUNT', 'payout amount must be a positive integer');
+    }
+    const res = await this._rest('/rpc/vp_settle_payout', {
+      method: 'POST',
+      body: {
+        p_user_id: userId,
+        p_game_id: gameId,
+        p_payout: amount,
+        p_round_id: roundId,
+        p_round_state: roundState,
+      },
+    });
+    return {
+      snapshot: this._buildSnapshot(res.profile, res.ledger || []),
+    };
   }
 
   async getLeaderboard(viewerUserId, searchQuery = '') {

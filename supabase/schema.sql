@@ -267,3 +267,157 @@ $$;
 
 revoke all on function public.vp_play_round(uuid, text, bigint, bigint, text) from public, anon, authenticated;
 grant execute on function public.vp_play_round(uuid, text, bigint, bigint, text) to service_role;
+
+-- 8. Atomic Single-Call Multi-Step Round Start (wager + vp_rounds + snapshot)
+create or replace function public.vp_start_round(
+  p_user_id uuid,
+  p_game_id text,
+  p_wager bigint,
+  p_round_id text,
+  p_round_state jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prof public.vp_profiles%rowtype;
+  v_xp_gain bigint;
+  v_bal_after bigint;
+  v_suffix text;
+  v_ledger jsonb;
+begin
+  if p_wager is null or p_wager <= 0 then
+    raise exception 'INVALID_AMOUNT';
+  end if;
+  if p_round_id is null or p_round_id = '' or p_round_state is null then
+    raise exception 'INVALID_ROUND';
+  end if;
+
+  select * into v_prof from public.vp_profiles where id = p_user_id for update;
+  if v_prof.id is null then
+    raise exception 'PROFILE_NOT_FOUND';
+  end if;
+  if v_prof.balance < p_wager then
+    raise exception 'INSUFFICIENT_FUNDS';
+  end if;
+
+  v_xp_gain := greatest(1, floor(p_wager * 0.25)::bigint);
+  v_bal_after := v_prof.balance - p_wager;
+  v_suffix := format(' (#%s)', p_round_id);
+
+  update public.vp_profiles
+    set balance = v_bal_after,
+        xp = xp + v_xp_gain,
+        total_wagered = total_wagered + p_wager,
+        games_played = games_played + 1,
+        updated_at = now()
+    where id = p_user_id
+    returning * into v_prof;
+
+  insert into public.vp_ledger (user_id, type, category, amount, balance_after, vault_after, description, game_id)
+  values (
+    p_user_id, 'GAME_WAGER', 'game', -p_wager, v_bal_after, v_prof.vault_balance,
+    format('Wager in %s%s', p_game_id, v_suffix), p_game_id
+  );
+
+  insert into public.vp_rounds (id, user_id, game_id, state, updated_at)
+  values (p_round_id, p_user_id, p_game_id, p_round_state, now())
+  on conflict (id) do update
+    set state = excluded.state,
+        updated_at = excluded.updated_at;
+
+  select coalesce(jsonb_agg(row_to_json(l)), '[]'::jsonb)
+  into v_ledger
+  from (
+    select id, type, category, amount, balance_after, vault_after, description, game_id, created_at
+    from public.vp_ledger
+    where user_id = p_user_id
+    order by created_at desc
+    limit 60
+  ) l;
+
+  return jsonb_build_object(
+    'profile', row_to_json(v_prof),
+    'ledger', v_ledger
+  );
+end;
+$$;
+
+revoke all on function public.vp_start_round(uuid, text, bigint, text, jsonb) from public, anon, authenticated;
+grant execute on function public.vp_start_round(uuid, text, bigint, text, jsonb) to service_role;
+
+-- 9. Atomic Single-Call Payout Settlement (credits payout + updates vp_rounds + returns profile + ledger)
+create or replace function public.vp_settle_payout(
+  p_user_id uuid,
+  p_game_id text,
+  p_payout bigint,
+  p_round_id text default null,
+  p_round_state jsonb default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_prof public.vp_profiles%rowtype;
+  v_bal_final bigint;
+  v_suffix text;
+  v_ledger jsonb;
+begin
+  if p_payout is null or p_payout <= 0 then
+    raise exception 'INVALID_AMOUNT';
+  end if;
+
+  select * into v_prof from public.vp_profiles where id = p_user_id for update;
+  if v_prof.id is null then
+    raise exception 'PROFILE_NOT_FOUND';
+  end if;
+
+  v_bal_final := v_prof.balance + p_payout;
+  v_suffix := case when p_round_id is not null and p_round_id <> '' then format(' (#%s)', p_round_id) else '' end;
+
+  update public.vp_profiles
+    set balance = v_bal_final,
+        total_earned = total_earned + p_payout,
+        total_won_from_games = total_won_from_games + p_payout,
+        biggest_win = greatest(biggest_win, p_payout),
+        updated_at = now()
+    where id = p_user_id
+    returning * into v_prof;
+
+  insert into public.vp_ledger (user_id, type, category, amount, balance_after, vault_after, description, game_id)
+  values (
+    p_user_id, 'GAME_PAYOUT', 'game', p_payout, v_bal_final, v_prof.vault_balance,
+    format('Payout from %s%s', p_game_id, v_suffix), p_game_id
+  );
+
+  if p_round_id is not null and p_round_id <> '' and p_round_state is not null then
+    insert into public.vp_rounds (id, user_id, game_id, state, updated_at)
+    values (p_round_id, p_user_id, p_game_id, p_round_state, now())
+    on conflict (id) do update
+      set state = excluded.state,
+          updated_at = excluded.updated_at;
+  end if;
+
+  select coalesce(jsonb_agg(row_to_json(l)), '[]'::jsonb)
+  into v_ledger
+  from (
+    select id, type, category, amount, balance_after, vault_after, description, game_id, created_at
+    from public.vp_ledger
+    where user_id = p_user_id
+    order by created_at desc
+    limit 60
+  ) l;
+
+  return jsonb_build_object(
+    'profile', row_to_json(v_prof),
+    'ledger', v_ledger
+  );
+end;
+$$;
+
+revoke all on function public.vp_settle_payout(uuid, text, bigint, text, jsonb) from public, anon, authenticated;
+grant execute on function public.vp_settle_payout(uuid, text, bigint, text, jsonb) to service_role;

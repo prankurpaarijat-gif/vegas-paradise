@@ -3,6 +3,9 @@ import { createBetControls, formatPP, spawnSparks, spawnWinConfetti } from '../s
 export function mount(container, host, game) {
   let round = null;
   let busy = false;
+  let processingQueue = false;
+  const pickQueue = [];
+  const pendingIndices = new Set();
 
   const root = document.createElement('div');
   root.className = 'game-stage-inner';
@@ -80,7 +83,7 @@ export function mount(container, host, game) {
     startBtn.disabled = busy || active;
     betCtrl.setDisabled(busy || active);
     mineSelect.disabled = busy || active;
-    cashoutBtn.disabled = busy || !active || round.revealed.length === 0;
+    cashoutBtn.disabled = busy || processingQueue || !active || round.revealed.length === 0;
 
     if (!round) {
       tiles.forEach((t) => {
@@ -102,6 +105,10 @@ export function mount(container, host, game) {
         t.className = 'mine-tile bomb';
         t.textContent = '💣';
         t.disabled = true;
+      } else if (pendingIndices.has(idx)) {
+        t.className = 'mine-tile revealing';
+        t.textContent = '◈';
+        t.disabled = true;
       } else {
         t.className = 'mine-tile';
         t.textContent = active ? '◆' : '·';
@@ -119,66 +126,101 @@ export function mount(container, host, game) {
   }
 
   startBtn.addEventListener('click', async () => {
-    if (busy) return;
+    if (busy || processingQueue) return;
     busy = true;
+    pickQueue.length = 0;
+    pendingIndices.clear();
+    startBtn.textContent = 'Opening...';
+    renderGrid();
+    host.sound?.playChipClack(true);
     try {
       const res = await host.request('/api/play/paradise-mines/start', {
         method: 'POST',
         body: { bet: betCtrl.getBet(), mines: Number(mineSelect.value) },
       });
       round = res.round;
-      host.sound?.playChipClack(true);
       banner.className = 'game-result-banner muted';
       banner.textContent = `Vault open with ${round.mines} mines! Tap tiles to collect diamonds.`;
     } catch (err) {
       host.toast(err.message, true);
     } finally {
       busy = false;
+      startBtn.textContent = 'Start Round';
       renderGrid();
     }
   });
 
-  async function pickTile(idx, tileEl) {
+  function pickTile(idx, tileEl) {
     if (busy || !round || round.status !== 'active') return;
-    busy = true;
+    if (pendingIndices.has(idx) || round.revealed.includes(idx)) return;
+    pendingIndices.add(idx);
+    pickQueue.push({ idx, tileEl });
+    host.sound?.playChipClack(false);
+    renderGrid();
+    if (!processingQueue) {
+      drainPickQueue();
+    }
+  }
+
+  async function drainPickQueue() {
+    processingQueue = true;
+    renderGrid();
     try {
-      const res = await host.request('/api/play/paradise-mines/pick', {
-        method: 'POST',
-        body: { roundId: round.roundId, tileIndex: idx },
-      });
-      round = res.round;
-      const r = tileEl.getBoundingClientRect();
-      if (round.hitMine) {
-        host.sound?.playCrashBoom();
-        spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 18, ['#fb7185', '#f59e0b']);
-        multPill.textContent = 'BOOM! 0.00x';
-        banner.className = 'game-result-banner loss';
-        banner.textContent = 'Hit a mine! All vault mines revealed.';
-      } else {
-        host.sound?.playGemChime(round.revealed.length);
-        spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 10, ['#38bdf8', '#22ff88', '#fff0a8']);
-        if (round.status === 'cashed_out') {
-          multPill.textContent = `CLEARED ${round.multiplier.toFixed(2)}x`;
-          banner.className = 'game-result-banner win';
-          banner.textContent = `Cleared the board! Won ${formatPP(round.payout)}!`;
-          host.sound?.playWinFanfare();
-          spawnWinConfetti(grid);
-        } else {
-          banner.className = 'game-result-banner win';
-          banner.textContent = `Diamond! Current payout: ${formatPP(Math.round(round.bet * round.multiplier))}`;
+      while (pickQueue.length > 0 && round && round.status === 'active') {
+        const { idx, tileEl } = pickQueue.shift();
+        try {
+          const res = await host.request('/api/play/paradise-mines/pick', {
+            method: 'POST',
+            body: { roundId: round.roundId, tileIndex: idx },
+          });
+          round = res.round;
+          pendingIndices.delete(idx);
+          const r = tileEl.getBoundingClientRect();
+          if (round.hitMine) {
+            pickQueue.length = 0;
+            pendingIndices.clear();
+            host.sound?.playCrashBoom();
+            spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 18, ['#fb7185', '#f59e0b']);
+            multPill.textContent = 'BOOM! 0.00x';
+            banner.className = 'game-result-banner loss';
+            banner.textContent = 'Hit a mine! All vault mines revealed.';
+          } else {
+            host.sound?.playGemChime(round.revealed.length);
+            spawnSparks(r.left + r.width / 2, r.top + r.height / 2, 10, ['#38bdf8', '#22ff88', '#fff0a8']);
+            if (round.status === 'cashed_out') {
+              pickQueue.length = 0;
+              pendingIndices.clear();
+              multPill.textContent = `CLEARED ${round.multiplier.toFixed(2)}x`;
+              banner.className = 'game-result-banner win';
+              banner.textContent = `Cleared the board! Won ${formatPP(round.payout)}!`;
+              host.sound?.playWinFanfare();
+              spawnWinConfetti(grid);
+            } else {
+              banner.className = 'game-result-banner win';
+              banner.textContent = `Diamond! Current payout: ${formatPP(Math.round(round.bet * round.multiplier))}`;
+            }
+          }
+          renderGrid();
+        } catch (err) {
+          pickQueue.length = 0;
+          pendingIndices.clear();
+          host.toast(err.message, true);
+          renderGrid();
+          break;
         }
       }
-    } catch (err) {
-      host.toast(err.message, true);
     } finally {
-      busy = false;
+      pendingIndices.clear();
+      processingQueue = false;
       renderGrid();
     }
   }
 
   cashoutBtn.addEventListener('click', async () => {
-    if (busy || !round || round.status !== 'active') return;
+    if (busy || processingQueue || !round || round.status !== 'active') return;
     busy = true;
+    cashoutBtn.textContent = 'Cashing Out...';
+    renderGrid();
     try {
       const res = await host.request('/api/play/paradise-mines/cashout', {
         method: 'POST',

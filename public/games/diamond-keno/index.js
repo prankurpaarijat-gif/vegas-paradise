@@ -112,6 +112,9 @@ export function mount(container, host, game) {
     drawing = true;
     const drawnSet = new Set();
     const hitSet = new Set();
+    banner.className = 'game-result-banner muted';
+    banner.textContent = 'Drawing 10 Winning Numbers...';
+    host.sound?.playChipClack(false);
     renderBoard(drawnSet, hitSet);
 
     try {
@@ -145,7 +148,7 @@ export function mount(container, host, game) {
               banner.textContent = `Matched ${res.hits.length}/${res.picks.length}. Draw again!`;
             }
           }
-        }, idx * 80);
+        }, idx * 45);
         timers.push(t);
       });
     } catch (err) {

@@ -66,6 +66,9 @@
           </div>
           <button id="sfx-toggle-btn" class="audio-pill" type="button" title="Toggle Casino Sound Effects">SFX: ON</button>
           <button id="fx-toggle-btn" class="audio-pill" type="button" title="Toggle Vegas Spotlights &amp; Particles">FX: ON</button>
+          <button id="settings-modal-btn" class="audio-pill settings-trigger-btn" type="button" title="Device &amp; Display Settings">
+            ⚙ <span id="hdr-device-label">Auto</span>
+          </button>
           <div id="hdr-vip-badge" class="vip-chip">Bronze Lounge</div>
           <button id="profile-modal-btn" class="profile-btn" type="button">
             <span id="hdr-avatar" class="avatar-dot">H</span>
@@ -126,6 +129,7 @@
               </div>
               <div id="side-vip-next" class="vip-mini-sub">Next tier progress</div>
             </div>
+            <button id="sidebar-settings-btn" class="btn btn-outline btn-sm full-width" type="button">⚙ Device &amp; Settings</button>
             <p class="play-notice">
               Virtual Paradise Points (PP) only. No real-money wagering.
             </p>
@@ -500,6 +504,28 @@
       </div>
     </div>
 
+    <!-- Phone Bottom Navigation Bar (shown in Phone layout mode) -->
+    <nav id="phone-bottom-nav" class="phone-bottom-nav" aria-label="Mobile quick navigation">
+      <button class="phone-nav-item active" data-view="lobby" type="button">
+        <span>◆</span><small>Lobby</small>
+      </button>
+      <button class="phone-nav-item" data-view="games" type="button">
+        <span>♠</span><small>Games</small>
+      </button>
+      <button class="phone-nav-item" data-view="cashier" type="button">
+        <span>◈</span><small>Cashier</small>
+      </button>
+      <button class="phone-nav-item" data-view="leaderboard" type="button">
+        <span>🏆</span><small>Ranks</small>
+      </button>
+      <button class="phone-nav-item" data-view="friends" type="button">
+        <span>👥</span><small>Friends</small>
+      </button>
+      <button id="phone-settings-btn" class="phone-nav-item" type="button">
+        <span>⚙</span><small>Device</small>
+      </button>
+    </nav>
+
     <!-- Game Preview Modal -->
     <div id="game-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gm-title">
       <div class="modal-card">
@@ -561,8 +587,65 @@
 
         <hr class="divider" />
         <div class="modal-actions space-between">
+          <span class="muted">Adjust layout for Desktop, Tablet, or Phone</span>
+          <button id="pm-open-settings-btn" class="btn btn-outline btn-sm" type="button">⚙ Device Settings</button>
+        </div>
+        <div class="modal-actions space-between">
           <span class="muted">Reset active profile back to 10,000 PP</span>
           <button id="pm-reset-btn" class="btn btn-danger" type="button">Reset Bankroll</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Device & Display Settings Modal -->
+    <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sm-title">
+      <div class="modal-card settings-modal-card">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">DISPLAY · LAYOUT · AUDIO</span>
+            <h3 id="sm-title">Device &amp; Lounge Settings</h3>
+          </div>
+          <button id="sm-close" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+        </div>
+
+        <div class="field-group">
+          <label>Playing From (UI Layout Mode)</label>
+          <div id="device-mode-grid" class="device-mode-grid">
+            <button type="button" class="device-mode-card" data-device-choice="auto">
+              <span class="device-mode-icon">✦</span>
+              <strong>Auto</strong>
+              <small>Match screen size</small>
+            </button>
+            <button type="button" class="device-mode-card" data-device-choice="desktop">
+              <span class="device-mode-icon">🖥</span>
+              <strong>Desktop</strong>
+              <small>Full sidebar &amp; multi-col</small>
+            </button>
+            <button type="button" class="device-mode-card" data-device-choice="tablet">
+              <span class="device-mode-icon">▣</span>
+              <strong>Tablet</strong>
+              <small>2-col touch layout</small>
+            </button>
+            <button type="button" class="device-mode-card" data-device-choice="phone">
+              <span class="device-mode-icon">📱</span>
+              <strong>Phone</strong>
+              <small>1-col + thumb bar</small>
+            </button>
+          </div>
+          <p id="device-mode-status" class="muted" style="font-size:0.8rem;margin:4px 0 0;">Active layout: Auto</p>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="field-group">
+          <label for="sm-music-track">Lounge Music Track</label>
+          <select id="sm-music-track"></select>
+        </div>
+
+        <div class="settings-toggles-row">
+          <button id="sm-music-toggle" class="btn btn-outline" type="button">♪ Music: ON</button>
+          <button id="sm-sfx-toggle" class="btn btn-outline" type="button">SFX: ON</button>
+          <button id="sm-fx-toggle" class="btn btn-outline" type="button">FX: ON</button>
         </div>
       </div>
     </div>

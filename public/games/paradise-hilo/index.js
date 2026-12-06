@@ -119,19 +119,22 @@ export function mount(container, host, game) {
   startBtn.addEventListener('click', async () => {
     if (busy) return;
     busy = true;
+    startBtn.textContent = 'Dealing...';
+    render();
+    host.sound?.playCardSound();
     try {
       const res = await host.request('/api/play/paradise-hilo/start', {
         method: 'POST',
         body: { bet: betCtrl.getBet() },
       });
       round = res.round;
-      host.sound?.playCardSound();
       banner.className = 'game-result-banner muted';
       banner.textContent = 'Predict Higher, Lower, or Same!';
     } catch (err) {
       host.toast(err.message, true);
     } finally {
       busy = false;
+      startBtn.textContent = 'Deal Card';
       render();
     }
   });
@@ -139,13 +142,16 @@ export function mount(container, host, game) {
   async function makeGuess(choice) {
     if (busy || !round || round.status !== 'active') return;
     busy = true;
+    banner.className = 'game-result-banner muted';
+    banner.textContent = 'Flipping next card...';
+    render();
+    host.sound?.playCardSound();
     try {
       const res = await host.request('/api/play/paradise-hilo/guess', {
         method: 'POST',
         body: { roundId: round.roundId, choice },
       });
       round = res.round;
-      host.sound?.playCardSound();
       if (round.status === 'lost') {
         host.sound?.playCrashBoom();
         banner.className = 'game-result-banner loss';

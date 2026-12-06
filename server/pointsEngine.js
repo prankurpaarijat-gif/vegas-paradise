@@ -453,6 +453,10 @@ export class PointsEngine {
     return { transaction: tx, snapshot: this.getSnapshot(profileId) };
   }
 
+  startRoundSession({ gameId, wager, roundId }, profileId = this.state.activeProfileId) {
+    return this.placeWager({ gameId, amount: wager, roundId }, profileId);
+  }
+
   /**
    * Future Game SDK Hook: Credit a payout when a game round settles.
    */

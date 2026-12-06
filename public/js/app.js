@@ -4,6 +4,39 @@ import { createGameCardBanner, createTierCrestEl } from './casinoArt.js';
 
 let displayedHeaderBalance = 0;
 let fxEnabled = localStorage.getItem('vp_fx') !== 'off';
+let devicePreference = localStorage.getItem('vp_device_mode') || 'auto';
+
+function resolveDeviceMode(pref = devicePreference) {
+  if (pref === 'desktop' || pref === 'tablet' || pref === 'phone') return pref;
+  const w = window.innerWidth;
+  if (w <= 680) return 'phone';
+  if (w <= 1060) return 'tablet';
+  return 'desktop';
+}
+
+function applyDeviceMode(pref = devicePreference, persist = false) {
+  const valid = ['auto', 'desktop', 'tablet', 'phone'].includes(pref) ? pref : 'auto';
+  devicePreference = valid;
+  if (persist) localStorage.setItem('vp_device_mode', valid);
+  const effective = resolveDeviceMode(valid);
+  document.body.dataset.device = effective;
+  document.body.dataset.devicePref = valid;
+
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  const hdrLbl = document.getElementById('hdr-device-label');
+  if (hdrLbl) hdrLbl.textContent = valid === 'auto' ? `Auto (${cap(effective)})` : cap(effective);
+
+  document.querySelectorAll('#device-mode-grid [data-device-choice]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.deviceChoice === valid);
+  });
+  const status = document.getElementById('device-mode-status');
+  if (status) {
+    status.textContent =
+      valid === 'auto'
+        ? `Active layout: Auto → ${cap(effective)} (${window.innerWidth}px viewport)`
+        : `Active layout: ${cap(effective)} (manual override)`;
+  }
+}
 
 const GAME_ICONS = {
   slot: '777',
@@ -143,6 +176,9 @@ function switchView(viewId, updateHash = true) {
     v.classList.toggle('active', v.id === `view-${target}`);
   });
   document.querySelectorAll('.nav-item').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === target);
+  });
+  document.querySelectorAll('.phone-nav-item[data-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === target);
   });
   document.getElementById('sidebar').classList.remove('open');
@@ -932,8 +968,36 @@ async function handleSwitchProfile(id, displayName = null) {
 }
 
 function bindEvents() {
-  document.querySelectorAll('.nav-item').forEach((btn) => {
+  document.querySelectorAll('.nav-item, .phone-nav-item[data-view]').forEach((btn) => {
     btn.addEventListener('click', () => switchView(btn.dataset.view));
+  });
+
+  const openSettingsModal = () => {
+    document.getElementById('sidebar').classList.remove('open');
+    applyDeviceMode(devicePreference);
+    document.getElementById('settings-modal').classList.remove('hidden');
+  };
+  document.getElementById('settings-modal-btn')?.addEventListener('click', openSettingsModal);
+  document.getElementById('sidebar-settings-btn')?.addEventListener('click', openSettingsModal);
+  document.getElementById('phone-settings-btn')?.addEventListener('click', openSettingsModal);
+  document.getElementById('pm-open-settings-btn')?.addEventListener('click', () => {
+    document.getElementById('profile-modal').classList.add('hidden');
+    openSettingsModal();
+  });
+  document.getElementById('sm-close')?.addEventListener('click', () => {
+    document.getElementById('settings-modal').classList.add('hidden');
+  });
+  document.getElementById('settings-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'settings-modal') document.getElementById('settings-modal').classList.add('hidden');
+  });
+  document.querySelectorAll('#device-mode-grid [data-device-choice]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyDeviceMode(btn.dataset.deviceChoice, true);
+      toast(`UI adjusted for ${btn.querySelector('strong')?.textContent || btn.dataset.deviceChoice} mode`);
+    });
+  });
+  window.addEventListener('resize', () => {
+    if (devicePreference === 'auto') applyDeviceMode('auto');
   });
 
   document.querySelectorAll('[data-goto]').forEach((btn) => {
@@ -1220,6 +1284,7 @@ function bindEvents() {
       closeGameModal();
       closeDonateModal();
       document.getElementById('profile-modal').classList.add('hidden');
+      document.getElementById('settings-modal')?.classList.add('hidden');
       if (state.snapshot) document.getElementById('auth-modal').classList.add('hidden');
     }
   });
@@ -1232,44 +1297,66 @@ function bindEvents() {
     const mBtn = document.getElementById('music-toggle-btn');
     const sBtn = document.getElementById('sfx-toggle-btn');
     const fBtn = document.getElementById('fx-toggle-btn');
-    mBtn.textContent = soundEngine.musicEnabled ? '♪ Music: ON' : '♪ Music: OFF';
+    const smM = document.getElementById('sm-music-toggle');
+    const smS = document.getElementById('sm-sfx-toggle');
+    const smF = document.getElementById('sm-fx-toggle');
+    const mLabel = soundEngine.musicEnabled ? '♪ Music: ON' : '♪ Music: OFF';
+    const sLabel = soundEngine.sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+    const fLabel = fxEnabled ? 'FX: ON' : 'FX: OFF';
+    mBtn.textContent = mLabel;
     mBtn.classList.toggle('off', !soundEngine.musicEnabled);
-    sBtn.textContent = soundEngine.sfxEnabled ? 'SFX: ON' : 'SFX: OFF';
+    sBtn.textContent = sLabel;
     sBtn.classList.toggle('off', !soundEngine.sfxEnabled);
-    fBtn.textContent = fxEnabled ? 'FX: ON' : 'FX: OFF';
+    fBtn.textContent = fLabel;
     fBtn.classList.toggle('off', !fxEnabled);
+    if (smM) smM.textContent = mLabel;
+    if (smS) smS.textContent = sLabel;
+    if (smF) smF.textContent = fLabel;
     document.body.classList.toggle('fx-off', !fxEnabled);
   };
 
   const trackSelect = document.getElementById('music-track-select');
-  trackSelect.textContent = '';
-  for (const tr of MUSIC_TRACKS) {
-    const opt = document.createElement('option');
-    opt.value = tr.id;
-    opt.textContent = tr.name;
-    if (tr.id === soundEngine.trackId) opt.selected = true;
-    trackSelect.appendChild(opt);
-  }
-  trackSelect.addEventListener('change', () => {
-    soundEngine.setTrack(trackSelect.value);
-    const chosen = MUSIC_TRACKS.find((t) => t.id === trackSelect.value);
+  const smTrackSelect = document.getElementById('sm-music-track');
+  [trackSelect, smTrackSelect].filter(Boolean).forEach((sel) => {
+    sel.textContent = '';
+    for (const tr of MUSIC_TRACKS) {
+      const opt = document.createElement('option');
+      opt.value = tr.id;
+      opt.textContent = tr.name;
+      if (tr.id === soundEngine.trackId) opt.selected = true;
+      sel.appendChild(opt);
+    }
+  });
+  const handleTrackChange = (trackId) => {
+    soundEngine.setTrack(trackId);
+    if (trackSelect) trackSelect.value = trackId;
+    if (smTrackSelect) smTrackSelect.value = trackId;
+    const chosen = MUSIC_TRACKS.find((t) => t.id === trackId);
     if (chosen) toast(`Now playing: ${chosen.name} (${chosen.tempoLabel})`);
     syncAudioButtons();
-  });
+  };
+  trackSelect.addEventListener('change', () => handleTrackChange(trackSelect.value));
+  smTrackSelect?.addEventListener('change', () => handleTrackChange(smTrackSelect.value));
 
-  document.getElementById('music-toggle-btn').addEventListener('click', () => {
+  const toggleMusic = () => {
     soundEngine.toggleMusic();
     syncAudioButtons();
-  });
-  document.getElementById('sfx-toggle-btn').addEventListener('click', () => {
+  };
+  const toggleSfx = () => {
     soundEngine.toggleSfx();
     syncAudioButtons();
-  });
-  document.getElementById('fx-toggle-btn').addEventListener('click', () => {
+  };
+  const toggleFx = () => {
     fxEnabled = !fxEnabled;
     localStorage.setItem('vp_fx', fxEnabled ? 'on' : 'off');
     syncAudioButtons();
-  });
+  };
+  document.getElementById('music-toggle-btn').addEventListener('click', toggleMusic);
+  document.getElementById('sm-music-toggle')?.addEventListener('click', toggleMusic);
+  document.getElementById('sfx-toggle-btn').addEventListener('click', toggleSfx);
+  document.getElementById('sm-sfx-toggle')?.addEventListener('click', toggleSfx);
+  document.getElementById('fx-toggle-btn').addEventListener('click', toggleFx);
+  document.getElementById('sm-fx-toggle')?.addEventListener('click', toggleFx);
   syncAudioButtons();
 
   // Start lounge music cleanly on first user interaction
@@ -1346,6 +1433,7 @@ function startVegasAmbientCanvas() {
 }
 
 async function init() {
+  applyDeviceMode(devicePreference);
   startVegasAmbientCanvas();
   bindEvents();
   const initialHash = window.location.hash.replace('#', '');

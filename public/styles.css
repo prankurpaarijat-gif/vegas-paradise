@@ -2508,6 +2508,19 @@ body.fx-off .vegas-spotlights {
   animation: reelLockPop 0.25s ease;
 }
 
+.mine-tile.revealing {
+  border-color: var(--gold-bright);
+  background: radial-gradient(circle, rgba(245, 197, 66, 0.25), rgba(20, 24, 36, 0.96));
+  color: var(--gold-bright);
+  transform: scale(0.94);
+  animation: tilePulse 0.45s ease-in-out infinite alternate;
+}
+
+@keyframes tilePulse {
+  from { box-shadow: 0 0 6px rgba(245, 197, 66, 0.35); }
+  to { box-shadow: 0 0 18px rgba(245, 197, 66, 0.75); }
+}
+
 .mine-tile.bomb {
   background: radial-gradient(circle, rgba(251, 113, 133, 0.35), rgba(36, 10, 18, 0.95));
   border-color: #fb7185;
@@ -2717,4 +2730,375 @@ body.fx-off .vegas-spotlights {
 
 .hidden {
   display: none !important;
+}
+
+/* Device & Display Settings Modal */
+.settings-modal-card {
+  max-width: 540px;
+}
+
+.device-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.device-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+  padding: 12px 8px;
+  border-radius: 12px;
+  background: rgba(17, 19, 27, 0.85);
+  border: 1.5px solid var(--border-subtle);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+}
+
+.device-mode-card:hover {
+  border-color: var(--border-gold);
+  transform: translateY(-1px);
+}
+
+.device-mode-card.active {
+  border-color: var(--gold-bright);
+  background: linear-gradient(155deg, rgba(212, 175, 55, 0.2), rgba(20, 22, 32, 0.95));
+  box-shadow: 0 0 16px rgba(212, 175, 55, 0.25);
+}
+
+.device-mode-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.device-mode-card strong {
+  font-size: 0.86rem;
+}
+
+.device-mode-card small {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.settings-toggles-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+/* Phone Bottom Thumb Bar */
+.phone-bottom-nav {
+  display: none;
+}
+
+/* =========================================================================
+   Device Layout Modes (Desktop / Tablet / Phone)
+   ========================================================================= */
+
+body[data-device='desktop'] .workspace-body {
+  grid-template-columns: 248px 1fr;
+}
+
+body[data-device='desktop'] .sidebar {
+  display: flex;
+  position: static;
+  width: auto;
+}
+
+body[data-device='desktop'] .mobile-only {
+  display: none;
+}
+
+body[data-device='desktop'] .topbar-wallet .vault-pill,
+body[data-device='desktop'] .vip-chip,
+body[data-device='desktop'] .music-select {
+  display: inline-flex;
+}
+
+body[data-device='desktop'] .hero-banner {
+  grid-template-columns: 1.35fr 1fr;
+}
+
+body[data-device='desktop'] .cards-grid.two-col,
+body[data-device='desktop'] .blackjack-felt,
+body[data-device='desktop'] .royal-hands-area {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body[data-device='desktop'] .cards-grid.three-col,
+body[data-device='desktop'] .games-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+body[data-device='desktop'] .roulette-layout {
+  grid-template-columns: 310px 1fr;
+}
+
+body[data-device='desktop'] .keno-board {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+/* Tablet Mode: balanced 2-column touch layout & drawer nav */
+body[data-device='tablet'] .app-shell {
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+body[data-device='tablet'] .workspace-body {
+  grid-template-columns: 1fr;
+}
+
+body[data-device='tablet'] .sidebar {
+  display: none;
+  position: fixed;
+  top: 68px;
+  left: 0;
+  bottom: 0;
+  width: 268px;
+  z-index: 40;
+}
+
+body[data-device='tablet'] .sidebar.open {
+  display: flex;
+}
+
+body[data-device='tablet'] .mobile-only {
+  display: grid;
+}
+
+body[data-device='tablet'] .main-content {
+  padding: 20px;
+}
+
+body[data-device='tablet'] .hero-banner,
+body[data-device='tablet'] .cards-grid.two-col,
+body[data-device='tablet'] .cards-grid.three-col,
+body[data-device='tablet'] .games-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body[data-device='tablet'] .hero-banner > .hero-copy {
+  grid-column: 1 / -1;
+}
+
+body[data-device='tablet'] .topbar {
+  padding: 0 14px;
+  gap: 10px;
+}
+
+body[data-device='tablet'] .vip-chip,
+body[data-device='tablet'] .music-select,
+body[data-device='tablet'] #fx-toggle-btn {
+  display: none;
+}
+
+body[data-device='tablet'] .btn,
+body[data-device='tablet'] .pill {
+  min-height: 44px;
+}
+
+body[data-device='tablet'] .mine-tile {
+  font-size: 1.45rem;
+}
+
+body[data-device='tablet'] .keno-board {
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+}
+
+body[data-device='tablet'] .roulette-layout,
+body[data-device='tablet'] .royal-hands-area {
+  grid-template-columns: 1fr;
+}
+
+/* Phone Mode: compact single-column thumb-friendly casino + bottom bar */
+body[data-device='phone'] .app-shell {
+  max-width: 520px;
+  width: 100%;
+  margin: 0 auto;
+  border-left: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--border-subtle);
+}
+
+body[data-device='phone'] .topbar {
+  height: auto;
+  min-height: 58px;
+  padding: 8px 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+body[data-device='phone'] .brand-sub,
+body[data-device='phone'] .topbar-wallet .vault-pill,
+body[data-device='phone'] .vip-chip,
+body[data-device='phone'] .music-picker-group,
+body[data-device='phone'] #sfx-toggle-btn,
+body[data-device='phone'] #fx-toggle-btn,
+body[data-device='phone'] .player-name {
+  display: none;
+}
+
+body[data-device='phone'] .brand-title {
+  font-size: 0.82rem;
+  letter-spacing: 0.08em;
+}
+
+body[data-device='phone'] .topbar-wallet {
+  order: 3;
+  width: 100%;
+  justify-content: space-between;
+}
+
+body[data-device='phone'] .wallet-pill {
+  padding: 5px 10px;
+  font-size: 0.8rem;
+}
+
+body[data-device='phone'] .daily-pill {
+  padding: 6px 10px;
+  font-size: 0.74rem;
+}
+
+body[data-device='phone'] .workspace-body {
+  grid-template-columns: 1fr;
+}
+
+body[data-device='phone'] .sidebar {
+  display: none;
+  position: fixed;
+  top: 58px;
+  left: 0;
+  bottom: 64px;
+  width: 260px;
+  z-index: 40;
+}
+
+body[data-device='phone'] .sidebar.open {
+  display: flex;
+}
+
+body[data-device='phone'] .mobile-only {
+  display: grid;
+}
+
+body[data-device='phone'] .main-content {
+  padding: 12px 12px 84px;
+}
+
+body[data-device='phone'] .stage-shell {
+  padding: 12px;
+}
+
+body[data-device='phone'] .hero-banner,
+body[data-device='phone'] .cards-grid.two-col,
+body[data-device='phone'] .cards-grid.three-col,
+body[data-device='phone'] .games-grid,
+body[data-device='phone'] .roulette-layout,
+body[data-device='phone'] .royal-hands-area,
+body[data-device='phone'] .blackjack-felt,
+body[data-device='phone'] .royal-bet-grid {
+  grid-template-columns: 1fr;
+}
+
+body[data-device='phone'] .hero-banner {
+  padding: 16px;
+}
+
+body[data-device='phone'] .hero-net-worth {
+  font-size: 1.65rem;
+}
+
+body[data-device='phone'] .game-controls-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+body[data-device='phone'] .btn-row {
+  width: 100%;
+}
+
+body[data-device='phone'] .btn-row .btn,
+body[data-device='phone'] .game-controls-row > .btn {
+  flex: 1 1 auto;
+  min-height: 46px;
+}
+
+body[data-device='phone'] .mines-grid {
+  max-width: 340px;
+  gap: 6px;
+}
+
+body[data-device='phone'] .mine-tile {
+  border-radius: 9px;
+  font-size: 1.25rem;
+}
+
+body[data-device='phone'] .playing-card {
+  width: 56px;
+  height: 82px;
+}
+
+body[data-device='phone'] .roulette-board {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+body[data-device='phone'] .keno-board {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+body[data-device='phone'] .fortune-wheel-svg,
+body[data-device='phone'] .crash-canvas,
+body[data-device='phone'] .plinko-canvas {
+  max-width: 100%;
+  height: auto;
+}
+
+body[data-device='phone'] .device-mode-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+body[data-device='phone'] .phone-bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 520px;
+  z-index: 35;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  background: rgba(10, 12, 18, 0.96);
+  backdrop-filter: blur(14px);
+  border-top: 1px solid var(--border-gold);
+  padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px));
+}
+
+.phone-nav-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 6px 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 1rem;
+  border-radius: 8px;
+}
+
+.phone-nav-item small {
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.phone-nav-item.active {
+  color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.14);
 }
