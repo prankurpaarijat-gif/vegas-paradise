@@ -167,7 +167,12 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     if (myServerBal !== host.getBalance() && !refreshingSnapshot) {
       refreshingSnapshot = true;
       host
-        .request('/api/state', { method: 'GET' })
+        ._apiFetch('/api/state', { method: 'GET' })
+        .then((res) => {
+          if (unmounted) return;
+          const snap = res?.snapshot || (res?.profile ? res : null);
+          if (snap) host.applySnapshot(snap);
+        })
         .catch(() => {})
         .finally(() => {
           refreshingSnapshot = false;
@@ -201,7 +206,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       const meta = document.createElement('div');
       meta.style.flex = '1';
       meta.style.minWidth = '0';
-      const liveBal = isMe ? host.getBalance() : player.balance;
+      const liveBal = typeof player.balance === 'number' ? player.balance : isMe ? host.getBalance() : 0;
       meta.innerHTML = `<div class="mp-p-name">${player.displayName}${isMe ? ' (You)' : ''}</div><div class="muted tabular" style="font-size:0.75rem;">${formatPP(liveBal)} · ${player.vip.name}</div>`;
 
       const tag = document.createElement('span');
@@ -311,7 +316,9 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
         myDraftBaccBets = { ...(serverMySeat.bets || {}) };
       }
     } else if (room.gameId === 'royal-blackjack') {
-      if (prevPhase === 'settled' && room.state?.phase === 'betting' && !betDirty) {
+      if (room.state?.phase === 'settled' && prevPhase !== 'settled' && !betDirty) {
+        myDraftBjBet = 0;
+      } else if (prevPhase === 'settled' && room.state?.phase === 'betting' && !betDirty) {
         myDraftBjBet = Number(serverMySeat.bet || 0);
       } else if ((serverMySeat.ready || room.state?.phase !== 'betting') && !betDirty) {
         myDraftBjBet = Number(serverMySeat.bet || 0);
@@ -441,12 +448,12 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
     bBox.append(bHdr, bRow);
 
     const banner = document.createElement('div');
-    banner.className = 'royal-banner hidden';
+    banner.className = 'royal-banner mp-inline-banner hidden';
     const bannerTitle = document.createElement('h4');
     const bannerSub = document.createElement('p');
     banner.append(bannerTitle, bannerSub);
 
-    hands.append(pBox, bBox, banner);
+    hands.append(pBox, bBox);
 
     const betGrid = document.createElement('div');
     betGrid.className = 'royal-bet-grid';
@@ -465,7 +472,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       betGrid.appendChild(el);
     }
 
-    felt.append(hands, betGrid);
+    felt.append(hands, banner, betGrid);
 
     const controls = document.createElement('div');
     controls.className = 'royal-controls';
@@ -1176,7 +1183,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
               renderSeatsBar();
               renderBlackjack();
             }
-          }, idx * 85)
+          }, idx * 55)
         );
       });
     } else if (!bjAnimating) {
@@ -1239,7 +1246,7 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
         let coinAmt = 0;
         if (shownBet > 0 && phase !== 'settled') {
           coinAmt = shownBet;
-          hintText = isMe && !serverSeat.ready ? 'Tap to +coin' : '';
+          hintText = isMe && phase === 'betting' && !serverSeat.ready ? 'Tap to +coin' : '';
         } else if (phase === 'settled' && isMe && myDraftBjBet > 0) {
           coinAmt = myDraftBjBet;
           hintText = 'Next hand bet';
@@ -1359,11 +1366,13 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
   async function pollLoop() {
     if (unmounted || room.status === 'ended' || room.status === 'declined') return;
     try {
+      const curSeq = Number(room.state?.seq || 0);
+      const curStatus = encodeURIComponent(room.status || '');
       const res = await host._apiFetch(
-        `/api/multiplayer/room/${encodeURIComponent(room.id)}?t=${Date.now()}`,
+        `/api/multiplayer/room/${encodeURIComponent(room.id)}?seq=${curSeq}&status=${curStatus}&t=${Date.now()}`,
         { method: 'GET' }
       );
-      if (res.room && !unmounted && actionsInFlight === 0 && isRoomNewer(res.room, room)) {
+      if (!res?.unchanged && res.room && !unmounted && actionsInFlight === 0 && isRoomNewer(res.room, room)) {
         applyServerRoom(res.room);
       }
     } catch {
@@ -1373,12 +1382,12 @@ export function mountMultiplayerStage(container, host, initialRoom, { createTier
       const st = room.state || {};
       const activePoll =
         st.phase === 'playing' || st.hostSeat?.ready || st.guestSeat?.ready || room.status === 'pending';
-      pollTimer = setTimeout(pollLoop, activePoll ? 360 : 650);
+      pollTimer = setTimeout(pollLoop, activePoll ? 260 : 550);
     }
   }
 
   renderRoom();
-  pollTimer = setTimeout(pollLoop, 360);
+  pollTimer = setTimeout(pollLoop, 260);
 
   return {
     getRoom: () => room,

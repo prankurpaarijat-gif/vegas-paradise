@@ -447,8 +447,17 @@ export function createHandler({
 
       const mpRoomGet = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)$/);
       if (method === 'GET' && mpRoomGet) {
-        const room = await store.getMultiplayerRoom(userId, mpRoomGet[1]);
-        return sendJson(res, 200, { ok: true, room: sanitizeRoomForViewer(room, userId) });
+        const seqParam = url.searchParams.get('seq');
+        const statusParam = url.searchParams.get('status');
+        const knownSeq = seqParam !== null ? Number(seqParam) : null;
+        const result = await store.getMultiplayerRoom(userId, mpRoomGet[1], {
+          knownSeq: Number.isFinite(knownSeq) && knownSeq > 0 ? knownSeq : null,
+          knownStatus: statusParam || null,
+        });
+        if (result?.unchanged) {
+          return sendJson(res, 200, { ok: true, unchanged: true });
+        }
+        return sendJson(res, 200, { ok: true, room: sanitizeRoomForViewer(result, userId) });
       }
 
       const mpActionMatch = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)\/action$/);

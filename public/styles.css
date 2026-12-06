@@ -3764,3 +3764,36 @@ body[data-device='phone'] .spectate-slot-cell {
   opacity: 0.58;
   cursor: not-allowed;
 }
+
+.royal-banner.mp-inline-banner {
+  position: static;
+  transform: none;
+  left: auto;
+  top: auto;
+  margin: 2px auto 0;
+  padding: 8px 20px;
+  width: fit-content;
+  max-width: 100%;
+  box-shadow: 0 0 24px rgba(245, 197, 66, 0.35), 0 8px 20px rgba(0, 0, 0, 0.7);
+}
+
+.mp-stage .royal-felt-stage {
+  padding: 12px 14px;
+  gap: 10px;
+}
+
+.mp-stage .royal-cards-row {
+  min-height: 86px;
+}
+
+.mp-stage .bj-coin-circle {
+  min-height: 62px;
+  padding: 6px 12px;
+}
+
+.bj-circle-hint {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.15;
+  max-width: 100%;
+}

@@ -875,12 +875,16 @@ export class SupabaseStore {
   // 2-Player Multiplayer Rooms (Blackjack & Baccarat)
   // -------------------------------------------------------------------------
   async _hydrateRoom(row) {
-    const profileRows = await this._rest(
-      `/vp_profiles?id=in.(${encodeURIComponent(row.host_user_id)},${encodeURIComponent(row.guest_user_id)})`
-    );
-    const byId = new Map((profileRows || []).map((r) => [r.id, r]));
-    const hostRow = byId.get(row.host_user_id);
-    const guestRow = byId.get(row.guest_user_id);
+    let hostRow = row.host && !Array.isArray(row.host) ? row.host : null;
+    let guestRow = row.guest && !Array.isArray(row.guest) ? row.guest : null;
+    if (!hostRow || !guestRow) {
+      const profileRows = await this._rest(
+        `/vp_profiles?id=in.(${encodeURIComponent(row.host_user_id)},${encodeURIComponent(row.guest_user_id)})`
+      );
+      const byId = new Map((profileRows || []).map((r) => [r.id, r]));
+      hostRow = byId.get(row.host_user_id);
+      guestRow = byId.get(row.guest_user_id);
+    }
     if (!hostRow || !guestRow) throw new PointError('PROFILE_NOT_FOUND', 'Player profile not found', 404);
     return {
       id: row.id,
@@ -923,12 +927,22 @@ export class SupabaseStore {
     return this._hydrateRoom(created[0]);
   }
 
-  async getMultiplayerRoom(userId, roomId) {
-    const rows = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`);
+  async getMultiplayerRoom(userId, roomId, { knownSeq = null, knownStatus = null } = {}) {
+    const rows = await this._rest(
+      `/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}&select=*,host:vp_profiles!host_user_id(*),guest:vp_profiles!guest_user_id(*)`
+    );
     if (!rows?.length) throw new PointError('ROOM_NOT_FOUND', 'Multiplayer room not found', 404);
     const row = rows[0];
     if (row.host_user_id !== userId && row.guest_user_id !== userId) {
       throw new PointError('FORBIDDEN', 'You are not a player in this room', 403);
+    }
+    if (
+      knownSeq !== null &&
+      knownSeq > 0 &&
+      (!knownStatus || row.status === knownStatus) &&
+      Number(row.state?.seq || 0) === knownSeq
+    ) {
+      return { unchanged: true };
     }
     return this._hydrateRoom(row);
   }
@@ -975,11 +989,14 @@ export class SupabaseStore {
       expectedSeq !== null && expectedSeq > 0
         ? `id=eq.${encodeURIComponent(roomId)}&state->>seq=eq.${encodeURIComponent(String(expectedSeq))}`
         : `id=eq.${encodeURIComponent(roomId)}`;
-    const updated = await this._rest(`/vp_multiplayer_rooms?${filter}`, {
-      method: 'PATCH',
-      prefer: 'return=representation',
-      body: { state: nextState, updated_at: new Date().toISOString() },
-    });
+    const updated = await this._rest(
+      `/vp_multiplayer_rooms?${filter}&select=*,host:vp_profiles!host_user_id(*),guest:vp_profiles!guest_user_id(*)`,
+      {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { state: nextState, updated_at: new Date().toISOString() },
+      }
+    );
     if (!updated?.length) {
       if (expectedSeq !== null && expectedSeq > 0) {
         throw new PointError('ROOM_CONFLICT', 'Room state changed concurrently, please retry', 409);

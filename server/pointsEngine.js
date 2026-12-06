@@ -948,11 +948,19 @@ export class PointsEngine {
     return this._hydrateRoom(room);
   }
 
-  getMultiplayerRoom(userId, roomId) {
+  getMultiplayerRoom(userId, roomId, { knownSeq = null, knownStatus = null } = {}) {
     const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
     if (!r) throw new PointError('ROOM_NOT_FOUND', 'Multiplayer room not found', 404);
     if (r.hostUserId !== userId && r.guestUserId !== userId) {
       throw new PointError('FORBIDDEN', 'You are not a player in this room', 403);
+    }
+    if (
+      knownSeq !== null &&
+      knownSeq > 0 &&
+      (!knownStatus || r.status === knownStatus) &&
+      Number(r.state?.seq || 0) === knownSeq
+    ) {
+      return { unchanged: true };
     }
     return this._hydrateRoom(r);
   }
