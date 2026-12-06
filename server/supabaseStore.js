@@ -655,11 +655,25 @@ export class SupabaseStore {
   }
 
   async getFriendsData(userId) {
-    const rels = await this._rest(
-      `/vp_friendships?or=(from_user_id.eq.${encodeURIComponent(userId)},to_user_id.eq.${encodeURIComponent(userId)})`
-    );
-    const profiles = await this._rest('/vp_profiles?select=*');
+    const [rels, profiles, spectates, mpRooms] = await Promise.all([
+      this._rest(
+        `/vp_friendships?or=(from_user_id.eq.${encodeURIComponent(userId)},to_user_id.eq.${encodeURIComponent(userId)})`
+      ),
+      this._rest('/vp_profiles?select=*'),
+      this._rest('/vp_spectate_sessions?status=eq.playing&select=user_id,game_id,status,updated_at'),
+      this._rest(
+        `/vp_multiplayer_rooms?status=in.(pending,active)&or=(host_user_id.eq.${encodeURIComponent(userId)},guest_user_id.eq.${encodeURIComponent(userId)})&order=created_at.desc`
+      ),
+    ]);
     const profMap = new Map((profiles || []).map((p) => [p.id, this._publicSummary(p)]));
+    const now = Date.now();
+    const spectateMap = new Map();
+    for (const s of spectates || []) {
+      const updatedMs = s.updated_at ? Date.parse(s.updated_at) : 0;
+      if (s.game_id && now - updatedMs < 10 * 60 * 1000) {
+        spectateMap.set(s.user_id, { gameId: s.game_id, status: s.status, updatedAt: s.updated_at });
+      }
+    }
 
     const friends = [];
     const incomingRequests = [];
@@ -670,7 +684,12 @@ export class SupabaseStore {
       const summary = profMap.get(otherId);
       if (!summary) continue;
       if (rel.status === 'accepted') {
-        friends.push({ friendshipId: rel.id, since: rel.updated_at || rel.created_at, ...summary });
+        friends.push({
+          friendshipId: rel.id,
+          since: rel.updated_at || rel.created_at,
+          ...summary,
+          liveActivity: spectateMap.get(otherId) || null,
+        });
       } else if (rel.to_user_id === userId) {
         incomingRequests.push({ requestId: rel.id, createdAt: rel.created_at, player: summary });
       } else {
@@ -678,7 +697,29 @@ export class SupabaseStore {
       }
     }
     friends.sort((a, b) => b.netWorth - a.netWorth);
-    return { friends, incomingRequests, outgoingRequests };
+
+    const multiplayerInvites = [];
+    const outgoingInvites = [];
+    const activeRooms = [];
+    for (const r of mpRooms || []) {
+      const host = profMap.get(r.host_user_id);
+      const guest = profMap.get(r.guest_user_id);
+      if (!host || !guest) continue;
+      const item = {
+        id: r.id,
+        gameId: r.game_id,
+        status: r.status,
+        host,
+        guest,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      };
+      if (r.status === 'active') activeRooms.push(item);
+      else if (r.status === 'pending' && r.guest_user_id === userId) multiplayerInvites.push(item);
+      else if (r.status === 'pending' && r.host_user_id === userId) outgoingInvites.push(item);
+    }
+
+    return { friends, incomingRequests, outgoingRequests, multiplayerInvites, outgoingInvites, activeRooms };
   }
 
   async sendFriendRequest(fromUserId, toUserId) {
@@ -777,5 +818,176 @@ export class SupabaseStore {
       `/vp_rounds?id=eq.${encodeURIComponent(roundId)}&user_id=eq.${encodeURIComponent(userId)}&select=state`
     );
     return rows?.[0]?.state || null;
+  }
+
+  // -------------------------------------------------------------------------
+  // Spectator Feed (Single-Player Live Watching for Friends)
+  // -------------------------------------------------------------------------
+  async publishSpectateState(userId, gameId, liveState = {}) {
+    await this._rest('/vp_spectate_sessions?on_conflict=user_id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: {
+        user_id: userId,
+        game_id: gameId || null,
+        status: gameId ? 'playing' : 'idle',
+        live_state: liveState || {},
+        updated_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async clearSpectateState(userId) {
+    await this.publishSpectateState(userId, null, {});
+  }
+
+  async _assertAcceptedFriends(userA, userB) {
+    if (userA === userB) return;
+    const rows = await this._rest(
+      `/vp_friendships?status=eq.accepted&or=(and(from_user_id.eq.${encodeURIComponent(userA)},to_user_id.eq.${encodeURIComponent(userB)}),and(from_user_id.eq.${encodeURIComponent(userB)},to_user_id.eq.${encodeURIComponent(userA)}))&select=id`
+    );
+    if (!rows?.length) {
+      throw new PointError('NOT_FRIENDS', 'You can only interact with accepted friends', 403);
+    }
+  }
+
+  async getSpectateFeed(viewerUserId, targetUserId) {
+    await this._assertAcceptedFriends(viewerUserId, targetUserId);
+    const [targetRow, sessRows] = await Promise.all([
+      this._getProfileRow(targetUserId),
+      this._rest(`/vp_spectate_sessions?user_id=eq.${encodeURIComponent(targetUserId)}`),
+    ]);
+    const s = sessRows?.[0];
+    return {
+      player: this._publicSummary(targetRow),
+      session: s
+        ? {
+            gameId: s.game_id,
+            status: s.status,
+            liveState: s.live_state || {},
+            updatedAt: s.updated_at,
+          }
+        : { gameId: null, status: 'idle', liveState: {}, updatedAt: null },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 2-Player Multiplayer Rooms (Blackjack & Baccarat)
+  // -------------------------------------------------------------------------
+  async _hydrateRoom(row) {
+    const [hostRow, guestRow] = await Promise.all([
+      this._getProfileRow(row.host_user_id),
+      this._getProfileRow(row.guest_user_id),
+    ]);
+    return {
+      id: row.id,
+      gameId: row.game_id,
+      status: row.status,
+      endedReason: row.ended_reason || null,
+      endedBy: row.ended_by || null,
+      host: this._publicSummary(hostRow),
+      guest: this._publicSummary(guestRow),
+      state: row.state || {},
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  async createMultiplayerInvite(hostUserId, guestUserId, gameId, initialState = {}) {
+    if (!['royal-blackjack', 'golden-baccarat'].includes(gameId)) {
+      throw new PointError('INVALID_GAME', 'Multiplayer is supported for Blackjack and Baccarat only');
+    }
+    await this._assertAcceptedFriends(hostUserId, guestUserId);
+    const created = await this._rest('/vp_multiplayer_rooms', {
+      method: 'POST',
+      prefer: 'return=representation',
+      body: {
+        host_user_id: hostUserId,
+        guest_user_id: guestUserId,
+        game_id: gameId,
+        status: 'pending',
+        state: initialState,
+      },
+    });
+    return this._hydrateRoom(created[0]);
+  }
+
+  async getMultiplayerRoom(userId, roomId) {
+    const rows = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`);
+    if (!rows?.length) throw new PointError('ROOM_NOT_FOUND', 'Multiplayer room not found', 404);
+    const row = rows[0];
+    if (row.host_user_id !== userId && row.guest_user_id !== userId) {
+      throw new PointError('FORBIDDEN', 'You are not a player in this room', 403);
+    }
+    return this._hydrateRoom(row);
+  }
+
+  async respondMultiplayerInvite(userId, roomId, action) {
+    const rows = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`);
+    if (!rows?.length) throw new PointError('ROOM_NOT_FOUND', 'Invite not found', 404);
+    const row = rows[0];
+    if (action === 'accept') {
+      if (row.guest_user_id !== userId) throw new PointError('FORBIDDEN', 'Only the invited friend can accept', 403);
+      if (row.status !== 'pending') throw new PointError('INVITE_CLOSED', 'Invite is no longer pending', 409);
+      const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { status: 'active', updated_at: new Date().toISOString() },
+      });
+      return this._hydrateRoom(updated[0]);
+    }
+    if (action === 'decline') {
+      if (row.guest_user_id !== userId) throw new PointError('FORBIDDEN', 'Only recipient can decline', 403);
+      const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { status: 'declined', ended_reason: 'declined', ended_by: userId, updated_at: new Date().toISOString() },
+      });
+      return this._hydrateRoom(updated[0]);
+    }
+    if (action === 'cancel') {
+      if (row.host_user_id !== userId && row.guest_user_id !== userId) {
+        throw new PointError('FORBIDDEN', 'Cannot cancel this invite', 403);
+      }
+      const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+        method: 'PATCH',
+        prefer: 'return=representation',
+        body: { status: 'ended', ended_reason: 'cancelled', ended_by: userId, updated_at: new Date().toISOString() },
+      });
+      return this._hydrateRoom(updated[0]);
+    }
+    throw new PointError('INVALID_ACTION', 'Invalid invite action');
+  }
+
+  async saveMultiplayerState(roomId, nextState) {
+    const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+      method: 'PATCH',
+      prefer: 'return=representation',
+      body: { state: nextState, updated_at: new Date().toISOString() },
+    });
+    if (!updated?.length) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    return this._hydrateRoom(updated[0]);
+  }
+
+  async leaveMultiplayerRoom(userId, roomId, nextState = null) {
+    const rows = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`);
+    if (!rows?.length) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    const row = rows[0];
+    if (row.host_user_id !== userId && row.guest_user_id !== userId) {
+      throw new PointError('FORBIDDEN', 'Not a member of this room', 403);
+    }
+    const patch = {
+      status: 'ended',
+      ended_reason: 'left',
+      ended_by: userId,
+      updated_at: new Date().toISOString(),
+    };
+    if (nextState) patch.state = nextState;
+    const updated = await this._rest(`/vp_multiplayer_rooms?id=eq.${encodeURIComponent(roomId)}`, {
+      method: 'PATCH',
+      prefer: 'return=representation',
+      body: patch,
+    });
+    return this._hydrateRoom(updated[0]);
   }
 }

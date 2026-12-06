@@ -1,6 +1,7 @@
 import { VegasGameHost } from './gameHost.js';
 import { MUSIC_TRACKS, soundEngine } from './soundEngine.js';
 import { createGameCardBanner, createTierCrestEl } from './casinoArt.js';
+import { mountMultiplayerStage, mountSpectatorStage } from './socialStage.js';
 
 let displayedHeaderBalance = 0;
 let fxEnabled = localStorage.getItem('vp_fx') !== 'off';
@@ -58,14 +59,17 @@ const state = {
   games: [],
   vipTiers: [],
   leaderboard: [],
-  friendsData: { friends: [], incomingRequests: [], outgoingRequests: [] },
+  friendsData: { friends: [], incomingRequests: [], outgoingRequests: [], multiplayerInvites: [], outgoingInvites: [], activeRooms: [] },
   authenticated: false,
   storageMode: 'local',
   donateTarget: null,
+  inviteTarget: null,
   activeView: 'lobby',
   gameCategory: 'All',
   selectedGame: null,
+  stageSession: null, // { mode: 'solo'|'multiplayer'|'spectate', roomId?, cleanup? }
 };
+const seenMpInviteIds = new Set();
 
 function getAuthToken() {
   return localStorage.getItem('vp_token') || '';
@@ -169,22 +173,58 @@ function applyStatePayload(payload) {
   }
 }
 
+function cleanupActiveStageSession({ notifyServer = true } = {}) {
+  const sess = state.stageSession;
+  state.stageSession = null;
+  if (sess?.cleanup) {
+    try {
+      sess.cleanup();
+    } catch {
+      // ignore
+    }
+  }
+  gameHost.unmount();
+  if (notifyServer && state.snapshot) {
+    if (sess?.mode === 'multiplayer' && sess.roomId) {
+      apiFetch(`/api/multiplayer/room/${encodeURIComponent(sess.roomId)}/leave`, { method: 'POST', body: {} })
+        .then((res) => {
+          if (res.snapshot) {
+            setSnapshot(res.snapshot);
+            renderHeaderAndSidebar();
+          }
+        })
+        .catch(() => {});
+    } else if (sess?.mode === 'solo') {
+      apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
+    }
+  }
+  const mountEl = document.getElementById('game-stage-mount');
+  if (mountEl) mountEl.textContent = '';
+}
+
+function getGameNameById(gameId) {
+  return state.games.find((g) => g.id === gameId)?.name || gameId || 'Casino Game';
+}
+
 function switchView(viewId, updateHash = true) {
   const prevView = state.activeView;
   let target = VALID_VIEWS.has(viewId) ? viewId : 'lobby';
-  if (target === 'play' && !gameHost.getActiveGameId()) {
+  if (target === 'play' && !state.stageSession && !gameHost.getActiveGameId()) {
     target = 'games';
   }
   if (prevView === 'play' && target !== 'play') {
-    gameHost.unmount();
-    const mountEl = document.getElementById('game-stage-mount');
-    if (mountEl) mountEl.textContent = '';
+    cleanupActiveStageSession({ notifyServer: true });
   }
   state.activeView = target;
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.id === `view-${target}`);
   });
-  const navHighlight = target === 'play' ? 'games' : target;
+  const navHighlight =
+    target === 'play'
+      ? state.stageSession?.mode === 'multiplayer' || state.stageSession?.mode === 'spectate'
+        ? 'friends'
+        : 'games'
+      : target;
   document.querySelectorAll('.nav-item').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === navHighlight);
   });
@@ -317,26 +357,38 @@ function renderLobby() {
   );
 }
 
-async function launchGame(game) {
-  const mountEl = document.getElementById('game-stage-mount');
+function enterDedicatedPlayView({ title, meta, closeLabel, navHighlight }) {
   const titleEl = document.getElementById('play-game-title');
   const metaEl = document.getElementById('play-game-meta');
-  if (titleEl) titleEl.textContent = game.name;
-  if (metaEl) metaEl.textContent = `${game.category} · RTP ${game.plannedRtp}`;
+  const closeBtn = document.getElementById('close-stage-btn');
+  if (titleEl) titleEl.textContent = title;
+  if (metaEl) metaEl.textContent = meta || '';
+  if (closeBtn) closeBtn.textContent = closeLabel;
 
-  // Switch straight to dedicated Play view (keep state clean until mountGame sets _activeGameId)
   state.activeView = 'play';
   document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-play'));
   document.querySelectorAll('.nav-item, .phone-nav-item[data-view]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === 'games');
+    btn.classList.toggle('active', btn.dataset.view === navHighlight);
   });
   document.getElementById('sidebar').classList.remove('open');
   if (window.location.hash !== '#play') {
     history.replaceState(null, '', '#play');
   }
   window.scrollTo({ top: 0, behavior: 'instant' });
+}
 
+async function launchGame(game) {
+  cleanupActiveStageSession({ notifyServer: true });
+  const mountEl = document.getElementById('game-stage-mount');
+  enterDedicatedPlayView({
+    title: game.name,
+    meta: `${game.category} · RTP ${game.plannedRtp}`,
+    closeLabel: '← Quit to Games',
+    navHighlight: 'games',
+  });
+  state.stageSession = { mode: 'solo', gameId: game.id };
   mountEl.innerHTML = `<div class="stage-loading-skeleton"><div class="stage-spinner"></div><div>Opening <strong>${game.name}</strong>...</div></div>`;
+  apiFetch('/api/spectate/update', { method: 'POST', body: { gameId: game.id, liveState: { status: 'ready' } } }).catch(() => {});
   try {
     await gameHost.mountGame(game, mountEl);
   } catch (err) {
@@ -345,11 +397,49 @@ async function launchGame(game) {
   }
 }
 
-function leaveGameStage() {
-  gameHost.unmount();
+function openMultiplayerRoom(room) {
+  cleanupActiveStageSession({ notifyServer: true });
   const mountEl = document.getElementById('game-stage-mount');
-  if (mountEl) mountEl.textContent = '';
-  switchView('games');
+  const gameName = getGameNameById(room.gameId);
+  enterDedicatedPlayView({
+    title: `${gameName} · 2P Friends`,
+    meta: `${room.host.displayName} vs ${room.guest.displayName}`,
+    closeLabel: '← Leave Multiplayer',
+    navHighlight: 'friends',
+  });
+  apiFetch('/api/spectate/clear', { method: 'POST', body: {} }).catch(() => {});
+  const mp = mountMultiplayerStage(mountEl, gameHost, room, {
+    createTierCrestEl,
+    onExit: (destView = 'friends') => {
+      cleanupActiveStageSession({ notifyServer: mp.getRoom().status === 'active' || mp.getRoom().status === 'pending' });
+      switchView(destView);
+      refreshFriends();
+    },
+  });
+  state.stageSession = { mode: 'multiplayer', roomId: room.id, cleanup: mp.cleanup, returnView: 'friends' };
+}
+
+function openSpectatorView(friendSummary) {
+  cleanupActiveStageSession({ notifyServer: true });
+  const mountEl = document.getElementById('game-stage-mount');
+  enterDedicatedPlayView({
+    title: `Spectating @${friendSummary.username}`,
+    meta: 'Live Friend Activity',
+    closeLabel: '← Stop Spectating',
+    navHighlight: 'friends',
+  });
+  const cleanup = mountSpectatorStage(mountEl, gameHost, friendSummary, {
+    createTierCrestEl,
+    getGameName: getGameNameById,
+    onExit: () => leaveGameStage(),
+  });
+  state.stageSession = { mode: 'spectate', friendId: friendSummary.id, cleanup, returnView: 'friends' };
+}
+
+function leaveGameStage() {
+  const dest = state.stageSession?.returnView || 'games';
+  cleanupActiveStageSession({ notifyServer: true });
+  switchView(dest);
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -599,26 +689,40 @@ async function refreshLeaderboard() {
   }
 }
 
-async function refreshFriends() {
+async function refreshFriends(silent = false) {
   if (!state.snapshot) return;
   try {
     const res = await apiFetch('/api/friends');
+    const mpInvites = res.multiplayerInvites || [];
+    for (const inv of mpInvites) {
+      if (!seenMpInviteIds.has(inv.id)) {
+        seenMpInviteIds.add(inv.id);
+        toast(`🎮 ${inv.host.displayName} invited you to ${getGameNameById(inv.gameId)}! Check Friends.`);
+      }
+    }
     state.friendsData = {
       friends: res.friends || [],
       incomingRequests: res.incomingRequests || [],
       outgoingRequests: res.outgoingRequests || [],
+      multiplayerInvites: mpInvites,
+      outgoingInvites: res.outgoingInvites || [],
+      activeRooms: res.activeRooms || [],
     };
-    renderFriends();
+    if (state.activeView === 'friends' || !silent) {
+      renderFriends();
+    }
     updateFriendsBadge();
   } catch (err) {
-    toast(err.message, true);
+    if (!silent) toast(err.message, true);
   }
 }
 
 function updateFriendsBadge() {
   const badge = document.getElementById('friends-req-badge');
   if (!badge) return;
-  const count = state.friendsData.incomingRequests.length;
+  const count =
+    (state.friendsData.incomingRequests?.length || 0) +
+    (state.friendsData.multiplayerInvites?.length || 0);
   badge.textContent = String(count);
   badge.classList.toggle('hidden', count === 0);
 }
@@ -747,7 +851,136 @@ function renderLeaderboard() {
 }
 
 function renderFriends() {
-  const { friends, incomingRequests, outgoingRequests } = state.friendsData;
+  const {
+    friends = [],
+    incomingRequests = [],
+    outgoingRequests = [],
+    multiplayerInvites = [],
+    outgoingInvites = [],
+    activeRooms = [],
+  } = state.friendsData;
+
+  const mpWrap = document.getElementById('friends-mp-invites-wrap');
+  const mpList = document.getElementById('friends-mp-invites-list');
+  if (mpWrap && mpList) {
+    mpList.textContent = '';
+    const hasMp = multiplayerInvites.length > 0 || outgoingInvites.length > 0 || activeRooms.length > 0;
+    mpWrap.classList.toggle('hidden', !hasMp);
+
+    for (const r of activeRooms) {
+      const other = r.host.id === state.snapshot?.profile?.id ? r.guest : r.host;
+      const row = document.createElement('div');
+      row.className = 'social-row';
+      const left = document.createElement('div');
+      left.className = 'social-row-info';
+      left.appendChild(createTierBadgePill(other.vip));
+      left.insertAdjacentHTML(
+        'beforeend',
+        `<span><strong>LIVE TABLE:</strong> ${getGameNameById(r.gameId)} with <strong>${other.displayName}</strong></span>`
+      );
+      const btns = document.createElement('div');
+      btns.className = 'btn-row';
+      const rejoin = document.createElement('button');
+      rejoin.type = 'button';
+      rejoin.className = 'btn btn-gold btn-sm';
+      rejoin.textContent = 'Join Table';
+      rejoin.addEventListener('click', async () => {
+        const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}`);
+        openMultiplayerRoom(res.room);
+      });
+      const leave = document.createElement('button');
+      leave.type = 'button';
+      leave.className = 'btn btn-ghost btn-sm';
+      leave.textContent = 'Leave';
+      leave.addEventListener('click', async () => {
+        await apiFetch(`/api/multiplayer/room/${encodeURIComponent(r.id)}/leave`, { method: 'POST', body: {} });
+        refreshFriends();
+      });
+      btns.append(rejoin, leave);
+      row.append(left, btns);
+      mpList.appendChild(row);
+    }
+
+    for (const inv of multiplayerInvites) {
+      const row = document.createElement('div');
+      row.className = 'social-row';
+      const left = document.createElement('div');
+      left.className = 'social-row-info';
+      left.appendChild(createTierBadgePill(inv.host.vip));
+      left.insertAdjacentHTML(
+        'beforeend',
+        `<span><strong>${inv.host.displayName}</strong> invited you to <strong>${getGameNameById(inv.gameId)}</strong></span>`
+      );
+      const btns = document.createElement('div');
+      btns.className = 'btn-row';
+      const acc = document.createElement('button');
+      acc.type = 'button';
+      acc.className = 'btn btn-gold btn-sm';
+      acc.textContent = 'Accept & Play';
+      acc.addEventListener('click', async () => {
+        try {
+          const res = await apiFetch('/api/multiplayer/respond', {
+            method: 'POST',
+            body: { roomId: inv.id, action: 'accept' },
+          });
+          openMultiplayerRoom(res.room);
+        } catch (err) {
+          toast(err.message, true);
+          refreshFriends();
+        }
+      });
+      const dec = document.createElement('button');
+      dec.type = 'button';
+      dec.className = 'btn btn-ghost btn-sm';
+      dec.textContent = 'Decline';
+      dec.addEventListener('click', async () => {
+        await apiFetch('/api/multiplayer/respond', {
+          method: 'POST',
+          body: { roomId: inv.id, action: 'decline' },
+        }).catch(() => {});
+        refreshFriends();
+      });
+      btns.append(acc, dec);
+      row.append(left, btns);
+      mpList.appendChild(row);
+    }
+
+    for (const out of outgoingInvites) {
+      const row = document.createElement('div');
+      row.className = 'social-row';
+      const left = document.createElement('div');
+      left.className = 'social-row-info';
+      left.appendChild(createTierBadgePill(out.guest.vip));
+      left.insertAdjacentHTML(
+        'beforeend',
+        `<span>Waiting for <strong>${out.guest.displayName}</strong> — ${getGameNameById(out.gameId)}</span>`
+      );
+      const btns = document.createElement('div');
+      btns.className = 'btn-row';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'btn btn-outline btn-sm';
+      openBtn.textContent = 'Open Waiting Room';
+      openBtn.addEventListener('click', async () => {
+        const res = await apiFetch(`/api/multiplayer/room/${encodeURIComponent(out.id)}`);
+        openMultiplayerRoom(res.room);
+      });
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'btn btn-ghost btn-sm';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', async () => {
+        await apiFetch('/api/multiplayer/respond', {
+          method: 'POST',
+          body: { roomId: out.id, action: 'cancel' },
+        }).catch(() => {});
+        refreshFriends();
+      });
+      btns.append(openBtn, cancelBtn);
+      row.append(left, btns);
+      mpList.appendChild(row);
+    }
+  }
 
   const incWrap = document.getElementById('friends-incoming-wrap');
   const incList = document.getElementById('friends-incoming-list');
@@ -833,7 +1066,18 @@ function renderFriends() {
     head.appendChild(info);
 
     const tierRow = document.createElement('div');
+    tierRow.style.display = 'flex';
+    tierRow.style.flexWrap = 'wrap';
+    tierRow.style.gap = '6px';
+    tierRow.style.alignItems = 'center';
     tierRow.appendChild(createTierBadgePill(f.vip));
+
+    const actPill = document.createElement('span');
+    actPill.className = `friend-live-pill${f.liveActivity?.gameId ? ' live' : ''}`;
+    actPill.textContent = f.liveActivity?.gameId
+      ? `● Playing ${getGameNameById(f.liveActivity.gameId)}`
+      : 'In Lounge';
+    tierRow.appendChild(actPill);
 
     const stats = document.createElement('div');
     stats.className = 'vip-tier-perks tabular';
@@ -841,11 +1085,22 @@ function renderFriends() {
 
     const actions = document.createElement('div');
     actions.className = 'btn-row';
+    const inviteBtn = document.createElement('button');
+    inviteBtn.type = 'button';
+    inviteBtn.className = 'btn btn-gold btn-sm';
+    inviteBtn.textContent = '🎮 Invite';
+    inviteBtn.addEventListener('click', () => openInviteModal(f));
+
+    const spectateBtn = document.createElement('button');
+    spectateBtn.type = 'button';
+    spectateBtn.className = 'btn btn-outline btn-sm';
+    spectateBtn.textContent = '👁 Spectate';
+    spectateBtn.addEventListener('click', () => openSpectatorView(f));
+
     const donateBtn = document.createElement('button');
     donateBtn.type = 'button';
-    donateBtn.className = 'btn btn-gold';
-    donateBtn.style.flex = '1';
-    donateBtn.textContent = 'Donate Points';
+    donateBtn.className = 'btn btn-outline btn-sm';
+    donateBtn.textContent = 'Donate';
     donateBtn.addEventListener('click', () => openDonateModal(f));
 
     const remBtn = document.createElement('button');
@@ -854,9 +1109,41 @@ function renderFriends() {
     remBtn.textContent = 'Remove';
     remBtn.addEventListener('click', () => handleRemoveFriend(f.id));
 
-    actions.append(donateBtn, remBtn);
+    actions.append(inviteBtn, spectateBtn, donateBtn, remBtn);
     card.append(head, tierRow, stats, actions);
     grid.appendChild(card);
+  }
+}
+
+function openInviteModal(friend) {
+  state.inviteTarget = friend;
+  const box = document.getElementById('im-friend-card');
+  box.textContent = '';
+  box.appendChild(createTierBadgePill(friend.vip));
+  const txt = document.createElement('div');
+  txt.innerHTML = `<strong>${friend.displayName}</strong> <span class="muted">@${friend.username}</span>`;
+  box.appendChild(txt);
+  document.getElementById('invite-modal').classList.remove('hidden');
+}
+
+function closeInviteModal() {
+  state.inviteTarget = null;
+  document.getElementById('invite-modal').classList.add('hidden');
+}
+
+async function handleSendMpInvite(gameId) {
+  if (!state.inviteTarget) return;
+  const friend = state.inviteTarget;
+  closeInviteModal();
+  try {
+    const res = await apiFetch('/api/multiplayer/invite', {
+      method: 'POST',
+      body: { friendId: friend.id, gameId },
+    });
+    toast(`Invite sent to ${friend.displayName}!`);
+    openMultiplayerRoom(res.room);
+  } catch (err) {
+    toast(err.message, true);
   }
 }
 
@@ -1300,6 +1587,12 @@ function bindEvents() {
 
   document.getElementById('dm-close').addEventListener('click', closeDonateModal);
   document.getElementById('dm-cancel').addEventListener('click', closeDonateModal);
+  document.getElementById('im-close')?.addEventListener('click', closeInviteModal);
+  document.getElementById('invite-modal')?.addEventListener('click', (e) => {
+    if (e.target.id === 'invite-modal') closeInviteModal();
+  });
+  document.getElementById('invite-pick-baccarat')?.addEventListener('click', () => handleSendMpInvite('golden-baccarat'));
+  document.getElementById('invite-pick-blackjack')?.addEventListener('click', () => handleSendMpInvite('royal-blackjack'));
   document.querySelectorAll('[data-donate-amt]').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.getElementById('dm-amount').value = btn.dataset.donateAmt;
@@ -1365,6 +1658,7 @@ function bindEvents() {
       closeDonateModal();
       document.getElementById('profile-modal').classList.add('hidden');
       document.getElementById('settings-modal')?.classList.add('hidden');
+      closeInviteModal();
       if (state.snapshot) document.getElementById('auth-modal').classList.add('hidden');
     }
   });
@@ -1545,6 +1839,36 @@ async function init() {
       renderLobby();
     }
   }, 1000);
+
+  // Periodic background check for incoming friend requests, multiplayer invites & friend live activity
+  setInterval(() => {
+    if (state.snapshot && state.activeView !== 'play') {
+      refreshFriends(true);
+    }
+  }, 4500);
+
+  window.addEventListener('pagehide', () => {
+    const sess = state.stageSession;
+    if (!sess) return;
+    const token = getAuthToken();
+    const hdrs = { 'Content-Type': 'application/json' };
+    if (token) hdrs.Authorization = `Bearer ${token}`;
+    if (sess.mode === 'multiplayer' && sess.roomId) {
+      fetch(`/api/multiplayer/room/${encodeURIComponent(sess.roomId)}/leave`, {
+        method: 'POST',
+        headers: hdrs,
+        body: '{}',
+        keepalive: true,
+      }).catch(() => {});
+    } else if (sess.mode === 'solo') {
+      fetch('/api/spectate/clear', {
+        method: 'POST',
+        headers: hdrs,
+        body: '{}',
+        keepalive: true,
+      }).catch(() => {});
+    }
+  });
 }
 
 init();

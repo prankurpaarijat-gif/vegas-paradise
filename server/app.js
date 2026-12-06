@@ -18,6 +18,13 @@ import {
   DiamondKenoEngine,
   ParadiseHiLoEngine,
 } from './gameEngines.js';
+import {
+  createInitialRoomState,
+  handleBaccaratRoomAction,
+  handleBlackjackRoomAction,
+  refundUnsettledBlackjackOnLeave,
+  sanitizeRoomForViewer,
+} from './multiplayerEngine.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '../public');
@@ -387,6 +394,87 @@ export function createHandler({
         return sendJson(res, 200, { ok: true, ...result });
       }
 
+      // -----------------------------------------------------------------------
+      // Spectator Routes & Live Activity Telemetry
+      // -----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/api/spectate/update') {
+        const body = await readJsonBody(req);
+        const gameId = body.gameId ? String(body.gameId) : null;
+        if (gameId && !registry.isPlayable(gameId)) {
+          throw new PointError('GAME_NOT_ACTIVE', 'Game is not playable', 409);
+        }
+        await store.publishSpectateState(userId, gameId, body.liveState || { status: 'ready' });
+        return sendJson(res, 200, { ok: true });
+      }
+
+      if (method === 'POST' && pathname === '/api/spectate/clear') {
+        await store.clearSpectateState(userId);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const spectateMatch = pathname.match(/^\/api\/spectate\/([a-zA-Z0-9_-]+)$/);
+      if (method === 'GET' && spectateMatch) {
+        const feed = await store.getSpectateFeed(userId, spectateMatch[1]);
+        return sendJson(res, 200, { ok: true, ...feed });
+      }
+
+      // -----------------------------------------------------------------------
+      // 2-Player Friends Multiplayer (Blackjack & Baccarat)
+      // -----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/api/multiplayer/invite') {
+        const body = await readJsonBody(req);
+        const friendId = String(body.friendId || '');
+        const gameId = String(body.gameId || '');
+        const game = requirePlayable(gameId);
+        const room = await store.createMultiplayerInvite(
+          userId,
+          friendId,
+          game.id,
+          createInitialRoomState(game.id)
+        );
+        return sendJson(res, 201, { ok: true, room: sanitizeRoomForViewer(room, userId) });
+      }
+
+      if (method === 'POST' && pathname === '/api/multiplayer/respond') {
+        const body = await readJsonBody(req);
+        const room = await store.respondMultiplayerInvite(
+          userId,
+          String(body.roomId || ''),
+          String(body.action || '')
+        );
+        return sendJson(res, 200, { ok: true, room: sanitizeRoomForViewer(room, userId) });
+      }
+
+      const mpRoomGet = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)$/);
+      if (method === 'GET' && mpRoomGet) {
+        const room = await store.getMultiplayerRoom(userId, mpRoomGet[1]);
+        return sendJson(res, 200, { ok: true, room: sanitizeRoomForViewer(room, userId) });
+      }
+
+      const mpActionMatch = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)\/action$/);
+      if (method === 'POST' && mpActionMatch) {
+        const body = await readJsonBody(req);
+        const room = await store.getMultiplayerRoom(userId, mpActionMatch[1]);
+        const game = requirePlayable(room.gameId);
+        const outcome =
+          room.gameId === 'golden-baccarat'
+            ? await handleBaccaratRoomAction({ room, userId, body, game, store, baccaratEngine })
+            : await handleBlackjackRoomAction({ room, userId, body, game, store });
+        return sendJson(res, 200, { ok: true, ...outcome });
+      }
+
+      const mpLeaveMatch = pathname.match(/^\/api\/multiplayer\/room\/([a-zA-Z0-9-]+)\/leave$/);
+      if (method === 'POST' && mpLeaveMatch) {
+        const existing = await store.getMultiplayerRoom(userId, mpLeaveMatch[1]);
+        const refundedState =
+          existing.status === 'active'
+            ? await refundUnsettledBlackjackOnLeave({ room: existing, store })
+            : null;
+        const room = await store.leaveMultiplayerRoom(userId, mpLeaveMatch[1], refundedState);
+        const snapshot = await store.getSnapshot(userId);
+        return sendJson(res, 200, { ok: true, room: sanitizeRoomForViewer(room, userId), snapshot });
+      }
+
       const waitlistMatch = pathname.match(/^\/api\/games\/([a-z0-9-]+)\/waitlist$/);
       if (method === 'POST' && waitlistMatch) {
         const gameId = waitlistMatch[1];
@@ -410,6 +498,10 @@ export function createHandler({
         return target;
       };
 
+      const spectateSafe = (gameId, payload) => {
+        Promise.resolve(store.publishSpectateState(userId, gameId, payload)).catch(() => {});
+      };
+
       if (method === 'POST' && pathname === '/api/play/velvet-slots/spin') {
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
@@ -417,6 +509,7 @@ export function createHandler({
         const result = slotsEngine.spin(bet);
         const final = await store.playRound({ gameId: 'velvet-slots', wager: bet, payout: result.payout }, userId);
         applyBuffResult(result, final, bet);
+        spectateSafe('velvet-slots', { phase: 'spun', bet, payout: result.payout, multiplier: result.multiplier, grid: result.grid, winLines: result.winLines });
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -437,6 +530,7 @@ export function createHandler({
                 userId
               );
           applyBuffResult(round, final);
+          spectateSafe('royal-blackjack', { phase: round.settled ? 'settled' : 'playing', round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         } catch (err) {
           blackjackEngine.rounds.delete(round.roundId);
@@ -473,9 +567,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(round, final);
+          spectateSafe('royal-blackjack', { phase: 'settled', round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'royal-blackjack', memRound);
+        spectateSafe('royal-blackjack', { phase: round.settled ? 'settled' : 'playing', round });
         return sendJson(res, 200, doubleSnapshot ? { ok: true, round, snapshot: doubleSnapshot } : { ok: true, round });
       }
 
@@ -489,6 +585,7 @@ export function createHandler({
           userId
         );
         applyBuffResult(result, final, totalAmount);
+        spectateSafe('emerald-roulette', { phase: 'spun', pocket: result.pocket, color: result.color, totalStake: totalAmount, payout: result.payout });
         return sendJson(res, 200, { ok: true, ...result, totalStake: totalAmount, snapshot: final.snapshot });
       }
 
@@ -511,6 +608,7 @@ export function createHandler({
             },
             userId
           );
+          spectateSafe('skyline-crash', { phase: 'flying', bet, round });
           return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
         } catch (err) {
           crashEngine.rounds.delete(round.roundId);
@@ -537,9 +635,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(status, final);
+          spectateSafe('skyline-crash', { phase: status.status, round: status });
           return sendJson(res, 200, { ok: true, round: status, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'skyline-crash', memRound);
+        spectateSafe('skyline-crash', { phase: status.status, round: status });
         return sendJson(res, 200, { ok: true, round: status });
       }
 
@@ -559,9 +659,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(round, final);
+          spectateSafe('skyline-crash', { phase: 'cashed_out', round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'skyline-crash', memRound);
+        spectateSafe('skyline-crash', { phase: round.status, round });
         return sendJson(res, 200, { ok: true, round });
       }
 
@@ -586,6 +688,7 @@ export function createHandler({
         );
         result.net = result.payout - totalStake;
         applyBuffResult(result, final, totalStake);
+        spectateSafe('golden-baccarat', { phase: 'dealt', ...result, totalStake });
         return sendJson(res, 200, {
           ok: true,
           ...result,
@@ -604,6 +707,7 @@ export function createHandler({
           userId
         );
         applyBuffResult(result, final, bet);
+        spectateSafe('fortune-wheel', { phase: 'spun', bet, ...result });
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -639,6 +743,7 @@ export function createHandler({
           store.saveRound(crapsKey, userId, 'vegas-craps', crapsEngine.getTable(userId)),
         ]);
         applyBuffResult(result, final, totalStake);
+        spectateSafe('vegas-craps', { phase: 'rolled', ...result });
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -663,6 +768,7 @@ export function createHandler({
             { gameId: 'paradise-mines', wager: bet, roundId: round.roundId, roundState: serializeMines(memRound) },
             userId
           );
+          spectateSafe('paradise-mines', { phase: round.status, round });
           return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
         } catch (err) {
           minesEngine.rounds.delete(round.roundId);
@@ -696,9 +802,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(round, final);
+          spectateSafe('paradise-mines', { phase: round.status, round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-mines', serialized);
+        spectateSafe('paradise-mines', { phase: round.status, round });
         return sendJson(res, 200, { ok: true, round });
       }
 
@@ -724,9 +832,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(round, final);
+          spectateSafe('paradise-mines', { phase: round.status, round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-mines', serialized);
+        spectateSafe('paradise-mines', { phase: round.status, round });
         return sendJson(res, 200, { ok: true, round });
       }
 
@@ -740,6 +850,7 @@ export function createHandler({
           userId
         );
         applyBuffResult(result, final, bet);
+        spectateSafe('neon-plinko', { phase: 'dropped', bet, ...result });
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -753,6 +864,7 @@ export function createHandler({
           userId
         );
         applyBuffResult(result, final, bet);
+        spectateSafe('diamond-keno', { phase: 'drawn', bet, ...result });
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -771,6 +883,7 @@ export function createHandler({
             },
             userId
           );
+          spectateSafe('paradise-hilo', { phase: round.status, round });
           return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
         } catch (err) {
           hiloEngine.rounds.delete(round.roundId);
@@ -792,6 +905,7 @@ export function createHandler({
           choice: String(body.choice || ''),
         });
         await store.saveRound(roundId, userId, 'paradise-hilo', hiloEngine.rounds.get(roundId));
+        spectateSafe('paradise-hilo', { phase: round.status, round });
         return sendJson(res, 200, { ok: true, round });
       }
 
@@ -811,9 +925,11 @@ export function createHandler({
             userId
           );
           applyBuffResult(round, final);
+          spectateSafe('paradise-hilo', { phase: round.status, round });
           return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
         }
         await store.saveRound(roundId, userId, 'paradise-hilo', memRound);
+        spectateSafe('paradise-hilo', { phase: round.status, round });
         return sendJson(res, 200, { ok: true, round });
       }
 

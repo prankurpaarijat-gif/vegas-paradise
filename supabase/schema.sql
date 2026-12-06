@@ -477,3 +477,35 @@ $$;
 
 revoke all on function public.vp_settle_payout(uuid, text, bigint, text, jsonb, boolean) from public, anon, authenticated;
 grant execute on function public.vp_settle_payout(uuid, text, bigint, text, jsonb, boolean) to service_role;
+
+-- 10. 2-Player Friends Multiplayer Rooms (Blackjack & Baccarat)
+create table if not exists public.vp_multiplayer_rooms (
+  id uuid primary key default gen_random_uuid(),
+  host_user_id uuid not null references public.vp_profiles(id) on delete cascade,
+  guest_user_id uuid not null references public.vp_profiles(id) on delete cascade,
+  game_id text not null check (game_id in ('royal-blackjack', 'golden-baccarat')),
+  status text not null default 'pending' check (status in ('pending', 'active', 'ended', 'declined')),
+  ended_reason text,
+  ended_by uuid references public.vp_profiles(id) on delete set null,
+  state jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint vp_mp_distinct_players check (host_user_id <> guest_user_id)
+);
+
+create index if not exists idx_vp_mp_rooms_host_status on public.vp_multiplayer_rooms (host_user_id, status);
+create index if not exists idx_vp_mp_rooms_guest_status on public.vp_multiplayer_rooms (guest_user_id, status);
+create index if not exists idx_vp_mp_rooms_updated on public.vp_multiplayer_rooms (updated_at desc);
+alter table public.vp_multiplayer_rooms enable row level security;
+
+-- 11. Friend Live Spectate Activity Stream
+create table if not exists public.vp_spectate_sessions (
+  user_id uuid primary key references public.vp_profiles(id) on delete cascade,
+  game_id text,
+  status text not null default 'idle' check (status in ('idle', 'playing')),
+  live_state jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_vp_spectate_status on public.vp_spectate_sessions (status, updated_at desc);
+alter table public.vp_spectate_sessions enable row level security;

@@ -567,3 +567,201 @@ test('Multi-user accounts, leaderboard rankings, friend requests, and point dona
   assert.equal(bobState.profile.balance, 11500);
   assert.equal(bobState.ledger[0].type, 'DONATION_RECEIVED');
 });
+
+test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends) and single-player Spectate work end-to-end', async () => {
+  const storePath = tmpStorePath();
+  const { handleRequest } = createHandler({ storagePath: storePath });
+
+  // Register Alice, Bob (friends), and Eve (stranger)
+  const aliceToken = (
+    await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/auth/signup',
+      body: { username: 'alice', email: 'alice@mp.test', password: 'password123', displayName: 'Alice' },
+    })
+  ).json().token;
+  const bobToken = (
+    await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/auth/signup',
+      body: { username: 'bob', email: 'bob@mp.test', password: 'password123', displayName: 'Bob' },
+    })
+  ).json().token;
+  const eveToken = (
+    await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/auth/signup',
+      body: { username: 'eve', email: 'eve@mp.test', password: 'password123', displayName: 'Eve' },
+    })
+  ).json().token;
+
+  // Alice and Bob become friends
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/request',
+    token: aliceToken,
+    body: { targetUserId: 'bob' },
+  });
+  const bobFriendsReq = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/friends', token: bobToken })
+  ).json();
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/respond',
+    token: bobToken,
+    body: { requestId: bobFriendsReq.incomingRequests[0].requestId, action: 'accept' },
+  });
+
+  // 1. Multiplayer Golden Baccarat: Alice invites Bob -> Bob accepts -> both bet & deal -> Alice leaves -> game ends
+  const baccInv = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/multiplayer/invite',
+    token: aliceToken,
+    body: { friendId: 'bob', gameId: 'golden-baccarat' },
+  });
+  assert.equal(baccInv.status, 201);
+  const baccRoomId = baccInv.json().room.id;
+
+  const bobPending = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/friends', token: bobToken })
+  ).json();
+  assert.equal(bobPending.multiplayerInvites.length, 1);
+
+  const baccAcc = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/multiplayer/respond',
+    token: bobToken,
+    body: { roomId: baccRoomId, action: 'accept' },
+  });
+  assert.equal(baccAcc.status, 200);
+  assert.equal(baccAcc.json().room.status, 'active');
+
+  const hBet = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/action`,
+    token: aliceToken,
+    body: { type: 'place_bet', bets: { player: 200 }, ready: true },
+  });
+  assert.equal(hBet.status, 200);
+  assert.equal(hBet.json().room.state.phase, 'betting');
+
+  const gBet = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/action`,
+    token: bobToken,
+    body: { type: 'place_bet', bets: { banker: 200 }, ready: true },
+  });
+  assert.equal(gBet.status, 200);
+  assert.equal(gBet.json().room.state.phase, 'result');
+  assert.ok(gBet.json().room.state.lastDeal.playerCards.length >= 2);
+  assert.ok(gBet.json().room.state.lastDeal.bankerCards.length >= 2);
+
+  // Alice leaves -> room immediately marked ended for Bob
+  const leaveRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/leave`,
+    token: aliceToken,
+    body: {},
+  });
+  assert.equal(leaveRes.status, 200);
+  assert.equal(leaveRes.json().room.status, 'ended');
+  assert.equal(leaveRes.json().room.endedReason, 'left');
+
+  const bobPollAfterLeave = await invokeHandler(handleRequest, {
+    method: 'GET',
+    url: `/api/multiplayer/room/${baccRoomId}`,
+    token: bobToken,
+  });
+  assert.equal(bobPollAfterLeave.json().room.status, 'ended');
+
+  // 2. Multiplayer Royal Blackjack: invite -> accept -> both bet -> turn enforcement -> settle
+  const bjInv = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/multiplayer/invite',
+    token: aliceToken,
+    body: { friendId: 'bob', gameId: 'royal-blackjack' },
+  });
+  const bjRoomId = bjInv.json().room.id;
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/multiplayer/respond',
+    token: bobToken,
+    body: { roomId: bjRoomId, action: 'accept' },
+  });
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${bjRoomId}/action`,
+    token: aliceToken,
+    body: { type: 'bet', bet: 100, ready: true },
+  });
+  const bjDealt = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${bjRoomId}/action`,
+    token: bobToken,
+    body: { type: 'bet', bet: 100, ready: true },
+  });
+  assert.equal(bjDealt.status, 200);
+  const st = bjDealt.json().room.state;
+  if (st.phase === 'playing') {
+    const turnRole = st.turn;
+    const activeToken = turnRole === 'host' ? aliceToken : bobToken;
+    const waitingToken = turnRole === 'host' ? bobToken : aliceToken;
+    const outOfTurn = await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: `/api/multiplayer/room/${bjRoomId}/action`,
+      token: waitingToken,
+      body: { type: 'stand' },
+    });
+    assert.equal(outOfTurn.status, 409);
+
+    await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: `/api/multiplayer/room/${bjRoomId}/action`,
+      token: activeToken,
+      body: { type: 'stand' },
+    });
+    // Second player stand if still playing
+    const checkRoom = (
+      await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${bjRoomId}`, token: bobToken })
+    ).json().room;
+    if (checkRoom.state.phase === 'playing') {
+      const nextToken = checkRoom.state.turn === 'host' ? aliceToken : bobToken;
+      const fin = await invokeHandler(handleRequest, {
+        method: 'POST',
+        url: `/api/multiplayer/room/${bjRoomId}/action`,
+        token: nextToken,
+        body: { type: 'stand' },
+      });
+      assert.equal(fin.json().room.state.phase, 'settled');
+    }
+  }
+
+  // 3. Spectator mode: Alice plays solo Velvet Slots -> Bob sees liveActivity & Spectate feed, Eve is blocked (403)
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/velvet-slots/spin',
+    token: aliceToken,
+    body: { bet: 100 },
+  });
+
+  const bobFriendsLive = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/friends', token: bobToken })
+  ).json();
+  assert.equal(bobFriendsLive.friends[0].liveActivity.gameId, 'velvet-slots');
+
+  const feedRes = await invokeHandler(handleRequest, {
+    method: 'GET',
+    url: '/api/spectate/alice',
+    token: bobToken,
+  });
+  assert.equal(feedRes.status, 200);
+  assert.equal(feedRes.json().session.gameId, 'velvet-slots');
+  assert.equal(feedRes.json().session.liveState.bet, 100);
+
+  const eveSpectate = await invokeHandler(handleRequest, {
+    method: 'GET',
+    url: '/api/spectate/alice',
+    token: eveToken,
+  });
+  assert.equal(eveSpectate.status, 403);
+});

@@ -112,6 +112,8 @@ export class PointsEngine {
         guest: createDefaultProfile('guest', 'High Roller'),
       },
       friendships: [],
+      spectateSessions: {},
+      multiplayerRooms: [],
     };
     if (this.storagePath) {
       this._load();
@@ -128,6 +130,8 @@ export class PointsEngine {
             activeProfileId: parsed.activeProfileId || 'guest',
             profiles: parsed.profiles,
             friendships: Array.isArray(parsed.friendships) ? parsed.friendships : [],
+            spectateSessions: parsed.spectateSessions && typeof parsed.spectateSessions === 'object' ? parsed.spectateSessions : {},
+            multiplayerRooms: Array.isArray(parsed.multiplayerRooms) ? parsed.multiplayerRooms : [],
           };
         }
       } else {
@@ -668,6 +672,8 @@ export class PointsEngine {
     const friends = [];
     const incomingRequests = [];
     const outgoingRequests = [];
+    const spectates = this.state.spectateSessions || {};
+    const now = Date.now();
 
     for (const rel of all) {
       if (rel.fromUserId !== userId && rel.toUserId !== userId) continue;
@@ -677,7 +683,12 @@ export class PointsEngine {
       const summary = this._publicPlayerSummary(otherProf);
 
       if (rel.status === 'accepted') {
-        friends.push({ friendshipId: rel.id, since: rel.updatedAt || rel.createdAt, ...summary });
+        const sp = spectates[otherId];
+        const liveActivity =
+          sp && sp.status === 'playing' && sp.gameId && now - Date.parse(sp.updatedAt || 0) < 10 * 60 * 1000
+            ? { gameId: sp.gameId, status: sp.status, updatedAt: sp.updatedAt }
+            : null;
+        friends.push({ friendshipId: rel.id, since: rel.updatedAt || rel.createdAt, ...summary, liveActivity });
       } else if (rel.toUserId === userId) {
         incomingRequests.push({ requestId: rel.id, createdAt: rel.createdAt, player: summary });
       } else {
@@ -686,7 +697,32 @@ export class PointsEngine {
     }
 
     friends.sort((a, b) => b.netWorth - a.netWorth);
-    return { friends, incomingRequests, outgoingRequests };
+
+    const rooms = this.state.multiplayerRooms || [];
+    const multiplayerInvites = [];
+    const outgoingInvites = [];
+    const activeRooms = [];
+    for (const r of rooms) {
+      if (r.status !== 'pending' && r.status !== 'active') continue;
+      if (r.hostUserId !== userId && r.guestUserId !== userId) continue;
+      const hostProf = this.state.profiles[r.hostUserId];
+      const guestProf = this.state.profiles[r.guestUserId];
+      if (!hostProf || !guestProf) continue;
+      const item = {
+        id: r.id,
+        gameId: r.gameId,
+        status: r.status,
+        host: this._publicPlayerSummary(hostProf),
+        guest: this._publicPlayerSummary(guestProf),
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      };
+      if (r.status === 'active') activeRooms.push(item);
+      else if (r.guestUserId === userId) multiplayerInvites.push(item);
+      else outgoingInvites.push(item);
+    }
+
+    return { friends, incomingRequests, outgoingRequests, multiplayerInvites, outgoingInvites, activeRooms };
   }
 
   sendFriendRequest(fromUserId, toUserId) {
@@ -819,5 +855,156 @@ export class PointsEngine {
 
   loadRound(_roundId, _userId) {
     return null;
+  }
+
+  publishSpectateState(userId, gameId, liveState = {}) {
+    if (!this.state.spectateSessions) this.state.spectateSessions = {};
+    this.state.spectateSessions[userId] = {
+      userId,
+      gameId: gameId || null,
+      status: gameId ? 'playing' : 'idle',
+      liveState: liveState || {},
+      updatedAt: new Date().toISOString(),
+    };
+    this._save();
+  }
+
+  clearSpectateState(userId) {
+    this.publishSpectateState(userId, null, {});
+  }
+
+  getSpectateFeed(viewerUserId, targetUserId) {
+    this._getProfile(viewerUserId);
+    const target = this._getProfile(targetUserId);
+    if (viewerUserId !== targetUserId) {
+      const rel = this._findFriendship(viewerUserId, targetUserId);
+      if (!rel || rel.status !== 'accepted') {
+        throw new PointError('NOT_FRIENDS', 'You can only spectate accepted friends', 403);
+      }
+    }
+    const s = (this.state.spectateSessions || {})[targetUserId];
+    return {
+      player: this._publicPlayerSummary(target),
+      session: s
+        ? {
+            gameId: s.gameId,
+            status: s.status,
+            liveState: s.liveState || {},
+            updatedAt: s.updatedAt,
+          }
+        : { gameId: null, status: 'idle', liveState: {}, updatedAt: null },
+    };
+  }
+
+  _hydrateRoom(r) {
+    return {
+      id: r.id,
+      gameId: r.gameId,
+      status: r.status,
+      endedReason: r.endedReason || null,
+      endedBy: r.endedBy || null,
+      host: this._publicPlayerSummary(this._getProfile(r.hostUserId)),
+      guest: this._publicPlayerSummary(this._getProfile(r.guestUserId)),
+      state: r.state || {},
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
+  }
+
+  createMultiplayerInvite(hostUserId, guestUserId, gameId, initialState = {}) {
+    if (!['royal-blackjack', 'golden-baccarat'].includes(gameId)) {
+      throw new PointError('INVALID_GAME', 'Multiplayer is supported for Blackjack and Baccarat only');
+    }
+    this._getProfile(hostUserId);
+    this._getProfile(guestUserId);
+    const rel = this._findFriendship(hostUserId, guestUserId);
+    if (!rel || rel.status !== 'accepted') {
+      throw new PointError('NOT_FRIENDS', 'You can only invite accepted friends to play', 403);
+    }
+    if (!this.state.multiplayerRooms) this.state.multiplayerRooms = [];
+    const now = new Date().toISOString();
+    const room = {
+      id: crypto.randomUUID(),
+      hostUserId,
+      guestUserId,
+      gameId,
+      status: 'pending',
+      endedReason: null,
+      endedBy: null,
+      state: initialState,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.state.multiplayerRooms.unshift(room);
+    this._save();
+    return this._hydrateRoom(room);
+  }
+
+  getMultiplayerRoom(userId, roomId) {
+    const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
+    if (!r) throw new PointError('ROOM_NOT_FOUND', 'Multiplayer room not found', 404);
+    if (r.hostUserId !== userId && r.guestUserId !== userId) {
+      throw new PointError('FORBIDDEN', 'You are not a player in this room', 403);
+    }
+    return this._hydrateRoom(r);
+  }
+
+  respondMultiplayerInvite(userId, roomId, action) {
+    const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
+    if (!r) throw new PointError('ROOM_NOT_FOUND', 'Invite not found', 404);
+    const now = new Date().toISOString();
+    if (action === 'accept') {
+      if (r.guestUserId !== userId) throw new PointError('FORBIDDEN', 'Only recipient can accept', 403);
+      if (r.status !== 'pending') throw new PointError('INVITE_CLOSED', 'Invite is no longer pending', 409);
+      r.status = 'active';
+      r.updatedAt = now;
+      this._save();
+      return this._hydrateRoom(r);
+    }
+    if (action === 'decline') {
+      if (r.guestUserId !== userId) throw new PointError('FORBIDDEN', 'Only recipient can decline', 403);
+      r.status = 'declined';
+      r.endedReason = 'declined';
+      r.endedBy = userId;
+      r.updatedAt = now;
+      this._save();
+      return this._hydrateRoom(r);
+    }
+    if (action === 'cancel') {
+      if (r.hostUserId !== userId && r.guestUserId !== userId) {
+        throw new PointError('FORBIDDEN', 'Cannot cancel this invite', 403);
+      }
+      r.status = 'ended';
+      r.endedReason = 'cancelled';
+      r.endedBy = userId;
+      r.updatedAt = now;
+      this._save();
+      return this._hydrateRoom(r);
+    }
+    throw new PointError('INVALID_ACTION', 'Invalid invite action');
+  }
+
+  saveMultiplayerState(roomId, nextState) {
+    const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
+    if (!r) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    r.state = nextState;
+    r.updatedAt = new Date().toISOString();
+    this._save();
+    return this._hydrateRoom(r);
+  }
+
+  leaveMultiplayerRoom(userId, roomId, nextState = null) {
+    const r = (this.state.multiplayerRooms || []).find((x) => x.id === roomId);
+    if (!r) throw new PointError('ROOM_NOT_FOUND', 'Room not found', 404);
+    if (r.hostUserId !== userId && r.guestUserId !== userId) {
+      throw new PointError('FORBIDDEN', 'Not a member of this room', 403);
+    }
+    r.status = 'ended';
+    r.endedReason = 'left';
+    r.endedBy = userId;
+    if (nextState) r.state = nextState;
+    r.updatedAt = new Date().toISOString();
+    this._save();
+    return this._hydrateRoom(r);
   }
 }

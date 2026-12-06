@@ -3434,3 +3434,173 @@ body[data-device='phone'] .phone-bottom-nav {
   color: var(--gold-bright);
   background: rgba(212, 175, 55, 0.14);
 }
+
+/* =========================================================================
+   Multiplayer Rooms, Invites & Live Spectator Mode
+   ========================================================================= */
+
+.invite-game-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.invite-choice-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(20, 24, 38, 0.94), rgba(10, 12, 18, 0.98));
+  border: 1.5px solid var(--border-gold);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.14s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.invite-choice-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--gold-bright);
+  box-shadow: 0 10px 24px rgba(212, 175, 55, 0.25);
+}
+
+.invite-choice-card:active {
+  transform: scale(0.97);
+}
+
+.invite-choice-icon {
+  font-size: 1.5rem;
+  color: var(--gold-bright);
+}
+
+.invite-choice-card small {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  line-height: 1.35;
+}
+
+.friend-live-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+}
+
+.friend-live-pill.live {
+  background: rgba(34, 255, 136, 0.14);
+  border-color: rgba(34, 255, 136, 0.45);
+  color: #4ade80;
+}
+
+.mp-players-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.mp-player-pill {
+  flex: 1 1 220px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: rgba(14, 16, 26, 0.9);
+  border: 1px solid var(--border-subtle);
+}
+
+.mp-player-pill.is-me {
+  border-color: rgba(212, 175, 55, 0.45);
+}
+
+.mp-player-pill.active-turn {
+  border-color: #facc15;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.35);
+}
+
+.mp-p-name {
+  font-weight: 800;
+  font-size: 0.9rem;
+}
+
+.mp-vs-pill {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(212, 175, 55, 0.14);
+  border: 1px solid var(--border-gold);
+  color: var(--gold-bright);
+  font-size: 0.72rem;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+}
+
+.mp-seat-tag {
+  font-size: 0.68rem;
+  font-weight: 900;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.mp-seat-tag.ready {
+  background: rgba(56, 189, 248, 0.18);
+  color: #7dd3fc;
+}
+
+.mp-seat-tag.live {
+  background: rgba(34, 255, 136, 0.2);
+  color: #4ade80;
+}
+
+.mp-bj-seat {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.mp-bj-seat.active-turn {
+  border-color: var(--gold-bright);
+  background: rgba(212, 175, 55, 0.08);
+}
+
+.spectate-slots-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px;
+  border-radius: 14px;
+  background: rgba(8, 10, 18, 0.9);
+  border: 1px solid var(--border-gold);
+}
+
+.spectate-slot-cell {
+  height: 60px;
+  display: grid;
+  place-items: center;
+  font-size: 1.5rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+body[data-device='phone'] .invite-game-choices {
+  grid-template-columns: 1fr;
+}
+
+body[data-device='phone'] .mp-vs-pill {
+  width: 100%;
+  text-align: center;
+}
+
+body[data-device='phone'] .spectate-slot-cell {
+  height: 46px;
+  font-size: 1.25rem;
+}

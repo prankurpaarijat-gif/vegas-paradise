@@ -12,7 +12,7 @@ function defaultRng() {
   return crypto.randomInt(0, 1_000_000) / 1_000_000;
 }
 
-function buildShoe(decks = 6, rng = defaultRng) {
+export function buildShoe(decks = 6, rng = defaultRng) {
   const shoe = [];
   for (let d = 0; d < decks; d++) {
     for (const suit of SUITS) {
@@ -650,25 +650,11 @@ export class GoldenBaccaratEngine {
       }
     }
 
-    let outcome = 'tie';
-    if (pTotal > bTotal) outcome = 'player';
-    else if (bTotal > pTotal) outcome = 'banker';
-
+    const outcome =
+      pTotal > bTotal ? 'player' : bTotal > pTotal ? 'banker' : 'tie';
     const playerPair = playerCards[0].rank === playerCards[1].rank;
     const bankerPair = bankerCards[0].rank === bankerCards[1].rank;
-
-    let totalReturn = 0;
-    if (outcome === 'player' && bets.player) {
-      totalReturn += bets.player * 2;
-    } else if (outcome === 'banker' && bets.banker) {
-      totalReturn += Math.round(bets.banker * 1.95);
-    } else if (outcome === 'tie') {
-      if (bets.tie) totalReturn += bets.tie * 9;
-      if (bets.player) totalReturn += bets.player;
-      if (bets.banker) totalReturn += bets.banker;
-    }
-    if (playerPair && bets.pPair) totalReturn += bets.pPair * 12;
-    if (bankerPair && bets.bPair) totalReturn += bets.bPair * 12;
+    const totalReturn = computeBaccaratPayout({ outcome, playerPair, bankerPair }, bets);
 
     return {
       outcome,
@@ -687,6 +673,22 @@ export class GoldenBaccaratEngine {
       payout: totalReturn,
     };
   }
+}
+
+export function computeBaccaratPayout({ outcome, playerPair, bankerPair }, bets = {}) {
+  let totalReturn = 0;
+  if (outcome === 'player' && bets.player) {
+    totalReturn += bets.player * 2;
+  } else if (outcome === 'banker' && bets.banker) {
+    totalReturn += Math.round(bets.banker * 1.95);
+  } else if (outcome === 'tie') {
+    if (bets.tie) totalReturn += bets.tie * 9;
+    if (bets.player) totalReturn += bets.player;
+    if (bets.banker) totalReturn += bets.banker;
+  }
+  if (playerPair && bets.pPair) totalReturn += bets.pPair * 12;
+  if (bankerPair && bets.bPair) totalReturn += bets.bPair * 12;
+  return totalReturn;
 }
 
 // ---------------------------------------------------------------------------
