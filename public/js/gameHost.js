@@ -1,0 +1,89 @@
+/**
+ * Vegas Paradise — Frontend Game Host SDK
+ *
+ * Mounts active game modules (`public/games/<id>/index.js`) into `#game-stage-mount`
+ * and bridges authenticated point transactions, snapshots, and notifications.
+ */
+
+export class VegasGameHost {
+  constructor({ apiFetch, onStateUpdate, getSnapshot, notify, sound }) {
+    this._apiFetch = apiFetch;
+    this._onStateUpdate = onStateUpdate;
+    this._getSnapshot = getSnapshot;
+    this._notify = notify || (() => {});
+    this.sound = sound || null;
+    this._activeCleanup = null;
+    this._activeGameId = null;
+  }
+
+  getBalance() {
+    const snap = this._getSnapshot();
+    return snap ? snap.profile.balance : 0;
+  }
+
+  getProfile() {
+    const snap = this._getSnapshot();
+    return snap ? snap.profile : null;
+  }
+
+  getActiveGameId() {
+    return this._activeGameId;
+  }
+
+  toast(message, isError = false) {
+    this._notify(message, isError);
+  }
+
+  applySnapshot(snapshot) {
+    if (snapshot) {
+      this._onStateUpdate(snapshot);
+    }
+  }
+
+  async request(url, { method = 'POST', body = null } = {}) {
+    const res = await this._apiFetch(url, { method, body });
+    if (res.snapshot) {
+      this._onStateUpdate(res.snapshot);
+    }
+    return res;
+  }
+
+  async wager(gameId, amount, roundId = null) {
+    return this.request(`/api/games/${encodeURIComponent(gameId)}/wager`, {
+      method: 'POST',
+      body: { amount, roundId },
+    });
+  }
+
+  async payout(gameId, amount, roundId = null) {
+    return this.request(`/api/games/${encodeURIComponent(gameId)}/payout`, {
+      method: 'POST',
+      body: { amount, roundId },
+    });
+  }
+
+  unmount() {
+    if (typeof this._activeCleanup === 'function') {
+      try {
+        this._activeCleanup();
+      } finally {
+        this._activeCleanup = null;
+        this._activeGameId = null;
+      }
+    }
+  }
+
+  async mountGame(game, container) {
+    this.unmount();
+    if (!game || (game.status !== 'active' && game.status !== 'beta')) {
+      throw new Error(`${game?.name || 'Game'} is not active yet (${game?.status || 'unknown'}).`);
+    }
+    const mod = await import(game.modulePath);
+    if (typeof mod.mount !== 'function') {
+      throw new Error(`Game module ${game.modulePath} must export a mount(container, host) function.`);
+    }
+    container.textContent = '';
+    this._activeGameId = game.id;
+    this._activeCleanup = await mod.mount(container, this, game);
+  }
+}

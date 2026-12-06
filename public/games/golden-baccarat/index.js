@@ -1,0 +1,377 @@
+import {
+  createCardEl,
+  createChipRack,
+  formatCompact,
+  formatPP,
+  launchFlyingChip,
+  spawnWinConfetti,
+} from '../shared/ui.js';
+
+const SPOTS = [
+  { id: 'pPair', title: 'P PAIR', odds: '11 : 1', color: '#e9d5ff' },
+  { id: 'player', title: 'PLAYER', odds: '1 : 1', color: '#60a5fa' },
+  { id: 'tie', title: 'TIE', odds: '8 : 1', color: '#4ade80' },
+  { id: 'banker', title: 'BANKER', odds: '0.95 : 1', color: '#fb7185' },
+  { id: 'bPair', title: 'B PAIR', odds: '11 : 1', color: '#fde68a' },
+];
+
+function chipColorForAmount(amt) {
+  if (amt >= 5000) return '#18181b';
+  if (amt >= 1000) return '#d97706';
+  if (amt >= 500) return '#9333ea';
+  if (amt >= 100) return '#16a34a';
+  if (amt >= 50) return '#dc2626';
+  return '#2563eb';
+}
+
+function baccaratCardVal(rank) {
+  if (rank === 'A') return 1;
+  if (['10', 'J', 'Q', 'K'].includes(rank)) return 0;
+  return parseInt(rank, 10);
+}
+
+export function mount(container, host, game) {
+  let bets = {};
+  let lastBets = null;
+  let dealing = false;
+  const timers = [];
+
+  const root = document.createElement('div');
+  root.className = 'game-stage-inner';
+
+  // Header
+  const header = document.createElement('div');
+  header.className = 'game-stage-header';
+  const titleBox = document.createElement('div');
+  titleBox.innerHTML = `<span class="eyebrow">ROYAL VEGAS PUNTO BANCO · 8-DECK SHOE</span><h3>${game.name}</h3>`;
+
+  const metaPills = document.createElement('div');
+  metaPills.className = 'btn-row';
+  const shoePill = document.createElement('div');
+  shoePill.className = 'stage-status-pill tabular';
+  shoePill.textContent = 'Shoe: 416';
+  const stakePill = document.createElement('div');
+  stakePill.className = 'stage-status-pill tabular';
+  stakePill.textContent = 'Total Bet: 0 PP';
+  metaPills.append(shoePill, stakePill);
+  header.append(titleBox, metaPills);
+
+  // Felt Stage (adapted from baccarat-coop)
+  const feltStage = document.createElement('div');
+  feltStage.className = 'royal-felt-stage';
+
+  const handsArea = document.createElement('div');
+  handsArea.className = 'royal-hands-area';
+
+  const pBox = document.createElement('div');
+  pBox.className = 'royal-hand-box';
+  const pHeader = document.createElement('div');
+  pHeader.className = 'royal-hand-header';
+  const pScore = document.createElement('span');
+  pScore.className = 'royal-score-pill tabular';
+  pScore.textContent = '-';
+  pHeader.append('PLAYER ', pScore);
+  const pCards = document.createElement('div');
+  pCards.className = 'royal-cards-row';
+  pBox.append(pHeader, pCards);
+
+  const bBox = document.createElement('div');
+  bBox.className = 'royal-hand-box';
+  const bHeader = document.createElement('div');
+  bHeader.className = 'royal-hand-header';
+  const bScore = document.createElement('span');
+  bScore.className = 'royal-score-pill tabular';
+  bScore.textContent = '-';
+  bHeader.append('BANKER ', bScore);
+  const bCards = document.createElement('div');
+  bCards.className = 'royal-cards-row';
+  bBox.append(bHeader, bCards);
+
+  const banner = document.createElement('div');
+  banner.className = 'royal-banner hidden';
+  const bannerTitle = document.createElement('h4');
+  const bannerSub = document.createElement('p');
+  banner.append(bannerTitle, bannerSub);
+
+  handsArea.append(pBox, bBox, banner);
+
+  // 5 Betting Spots with 3D Stacked Chip Towers
+  const betGrid = document.createElement('div');
+  betGrid.className = 'royal-bet-grid';
+  const spotEls = {};
+  const spotChipContainers = {};
+
+  for (const sp of SPOTS) {
+    const el = document.createElement('div');
+    el.className = 'royal-spot';
+    el.dataset.spot = sp.id;
+    el.innerHTML = `<div><div class="royal-spot-title" style="color:${sp.color};">${sp.title}</div><div class="royal-spot-odds">${sp.odds}</div></div>`;
+    const chipsZone = document.createElement('div');
+    chipsZone.className = 'royal-spot-chips';
+    el.appendChild(chipsZone);
+
+    el.addEventListener('click', () => placeChip(sp.id));
+    spotEls[sp.id] = el;
+    spotChipContainers[sp.id] = chipsZone;
+    betGrid.appendChild(el);
+  }
+
+  feltStage.append(handsArea, betGrid);
+
+  // Controls Rack (3D chips + Rebet / Clear / Deal)
+  const controls = document.createElement('div');
+  controls.className = 'royal-controls';
+
+  const chipRack = createChipRack({ initialVal: 100, soundEngine: host.sound });
+
+  const actionBtns = document.createElement('div');
+  actionBtns.className = 'btn-row';
+  const rebetBtn = document.createElement('button');
+  rebetBtn.type = 'button';
+  rebetBtn.className = 'btn btn-outline';
+  rebetBtn.textContent = 'Rebet (R)';
+
+  const clearBtn = document.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'btn btn-ghost';
+  clearBtn.textContent = 'Clear (C)';
+
+  const dealBtn = document.createElement('button');
+  dealBtn.type = 'button';
+  dealBtn.className = 'btn btn-gold btn-lg';
+  dealBtn.textContent = 'DEAL (Enter)';
+
+  actionBtns.append(rebetBtn, clearBtn, dealBtn);
+  controls.append(chipRack.el, actionBtns);
+
+  // Live Road Bead Scoreboard
+  const roadmap = document.createElement('div');
+  roadmap.className = 'royal-roadmap';
+  const roadLabel = document.createElement('span');
+  roadLabel.className = 'royal-roadmap-label';
+  roadLabel.textContent = 'LIVE ROAD:';
+  const beads = document.createElement('div');
+  beads.className = 'royal-beads';
+  roadmap.append(roadLabel, beads);
+
+  root.append(header, feltStage, controls, roadmap);
+  container.appendChild(root);
+
+  function totalStake() {
+    return Object.values(bets).reduce((sum, v) => sum + v, 0);
+  }
+
+  function renderBets() {
+    const stake = totalStake();
+    stakePill.textContent = `Total Bet: ${formatPP(stake)}`;
+    dealBtn.disabled = dealing || stake < game.minBet;
+    rebetBtn.disabled = dealing || !lastBets;
+    clearBtn.disabled = dealing || stake === 0;
+
+    for (const sp of SPOTS) {
+      const amt = bets[sp.id] || 0;
+      const zone = spotChipContainers[sp.id];
+      zone.textContent = '';
+      if (amt > 0) {
+        const discColor = chipColorForAmount(amt);
+        const discCount = amt >= 5000 ? 5 : amt >= 1000 ? 4 : amt >= 500 ? 3 : amt >= 100 ? 2 : 1;
+        const tower = document.createElement('div');
+        tower.className = 'chip-tower';
+
+        const stack = document.createElement('div');
+        stack.className = 'disc-stack';
+        for (let d = 0; d < discCount; d++) {
+          const disc = document.createElement('div');
+          disc.className = 'mini-disc';
+          disc.style.bottom = `${d * 4}px`;
+          disc.style.background = discColor;
+          disc.style.borderColor = amt >= 5000 ? '#f5c542' : 'rgba(255,255,255,0.88)';
+          stack.appendChild(disc);
+        }
+
+        const lbl = document.createElement('span');
+        lbl.className = 'tower-label';
+        lbl.textContent = formatCompact(amt);
+        tower.append(stack, lbl);
+        zone.appendChild(tower);
+      }
+    }
+  }
+
+  function placeChip(spotId) {
+    if (dealing) return;
+    const chipVal = chipRack.getValue();
+    const nextTotal = totalStake() + chipVal;
+    if (nextTotal > host.getBalance()) {
+      host.toast('Insufficient active chips for that bet.', true);
+      return;
+    }
+    if (nextTotal > game.maxBet) {
+      host.toast(`Max table stake is ${formatPP(game.maxBet)}.`, true);
+      return;
+    }
+    bets[spotId] = (bets[spotId] || 0) + chipVal;
+    launchFlyingChip(chipRack.getActiveButton(), spotEls[spotId], chipVal, host.sound);
+    renderBets();
+  }
+
+  function schedule(fn, ms) {
+    const id = setTimeout(fn, ms);
+    timers.push(id);
+    return id;
+  }
+
+  async function dealHand() {
+    if (dealing) return;
+    const stake = totalStake();
+    if (stake < game.minBet) {
+      host.toast(`Place at least ${formatPP(game.minBet)} on the felt first.`, true);
+      return;
+    }
+    if (stake > host.getBalance()) {
+      host.toast('Not enough chips for your stacked bets.', true);
+      return;
+    }
+
+    dealing = true;
+    const roundBets = { ...bets };
+    lastBets = { ...bets };
+    renderBets();
+
+    pCards.textContent = '';
+    bCards.textContent = '';
+    pScore.textContent = '0';
+    bScore.textContent = '0';
+    banner.classList.add('hidden');
+    Object.values(spotEls).forEach((el) => el.classList.remove('win-glow'));
+
+    try {
+      const res = await host.request('/api/play/golden-baccarat/deal', {
+        method: 'POST',
+        body: { bets: roundBets },
+      });
+
+      shoePill.textContent = `Shoe: ${res.cardsLeft}`;
+      if (res.reshuffled) {
+        host.toast('Fresh 8-deck shoe shuffled!');
+      }
+
+      const steps = [
+        { side: 'p', card: res.playerCards[0], third: false },
+        { side: 'b', card: res.bankerCards[0], third: false },
+        { side: 'p', card: res.playerCards[1], third: false },
+        { side: 'b', card: res.bankerCards[1], third: false },
+      ];
+      if (res.playerCards[2]) steps.push({ side: 'p', card: res.playerCards[2], third: true });
+      if (res.bankerCards[2]) steps.push({ side: 'b', card: res.bankerCards[2], third: true });
+
+      let pSum = 0;
+      let bSum = 0;
+      steps.forEach((step, idx) => {
+        schedule(() => {
+          host.sound?.playCardSound();
+          if (step.side === 'p') {
+            pCards.appendChild(createCardEl(step.card, { isThird: step.third }));
+            pSum = (pSum + baccaratCardVal(step.card.rank)) % 10;
+            pScore.textContent = String(pSum);
+          } else {
+            bCards.appendChild(createCardEl(step.card, { isThird: step.third }));
+            bSum = (bSum + baccaratCardVal(step.card.rank)) % 10;
+            bScore.textContent = String(bSum);
+          }
+        }, idx * 420);
+      });
+
+      schedule(() => {
+        spotEls[res.outcome]?.classList.add('win-glow');
+        if (res.playerPair) spotEls.pPair?.classList.add('win-glow');
+        if (res.bankerPair) spotEls.bPair?.classList.add('win-glow');
+
+        const titleMap = { player: 'PLAYER WINS', banker: 'BANKER WINS', tie: 'TIE GAME' };
+        bannerTitle.textContent = `${res.natural ? '★ NATURAL • ' : '★ '}${titleMap[res.outcome]} ★`;
+
+        if (res.net > 0) {
+          bannerSub.style.color = '#22ff88';
+          bannerSub.textContent = `JACKPOT! +${formatPP(res.net)} net (+${formatPP(res.payout)} return)`;
+          host.sound?.playWinFanfare();
+          spawnWinConfetti(feltStage);
+          host.toast(`Baccarat win! +${formatPP(res.payout)}`);
+        } else if (res.net === 0) {
+          bannerSub.style.color = '#fff0a8';
+          bannerSub.textContent = 'Push — Bet Returned';
+          host.sound?.playChipClack(false);
+        } else {
+          bannerSub.style.color = '#ff6b8b';
+          bannerSub.textContent = `-${formatPP(Math.abs(res.net))}`;
+        }
+
+        banner.classList.remove('hidden');
+
+        const bead = document.createElement('div');
+        bead.className = `royal-bead ${res.outcome}`;
+        bead.textContent = res.outcome[0].toUpperCase();
+        beads.appendChild(bead);
+
+        bets = {};
+        dealing = false;
+        renderBets();
+      }, steps.length * 420 + 240);
+    } catch (err) {
+      dealing = false;
+      renderBets();
+      host.toast(err.message, true);
+    }
+  }
+
+  rebetBtn.addEventListener('click', () => {
+    if (dealing || !lastBets) return;
+    const needed = Object.values(lastBets).reduce((s, v) => s + v, 0);
+    if (needed > host.getBalance()) {
+      host.toast('Insufficient active chips to rebet.', true);
+      return;
+    }
+    bets = { ...lastBets };
+    host.sound?.playChipClack(true);
+    renderBets();
+  });
+
+  clearBtn.addEventListener('click', () => {
+    if (dealing) return;
+    bets = {};
+    host.sound?.playChipClack(false);
+    renderBets();
+  });
+
+  dealBtn.addEventListener('click', dealHand);
+
+  const onKeyDown = (e) => {
+    if (document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+    if (e.code === 'Enter' || e.code === 'Space') {
+      if (!dealBtn.disabled) {
+        e.preventDefault();
+        dealHand();
+      }
+    } else if (e.key === 'r' || e.key === 'R') {
+      rebetBtn.click();
+    } else if (e.key === 'c' || e.key === 'C') {
+      clearBtn.click();
+    } else if (['1', '2', '3', '4', '5', '6'].includes(e.key)) {
+      chipRack.selectByIndex(parseInt(e.key, 10) - 1);
+    }
+  };
+  window.addEventListener('keydown', onKeyDown);
+
+  host
+    .request('/api/play/golden-baccarat/shoe', { method: 'GET' })
+    .then((info) => {
+      shoePill.textContent = `Shoe: ${info.cardsLeft}`;
+    })
+    .catch(() => {});
+
+  renderBets();
+
+  return () => {
+    timers.forEach((id) => clearTimeout(id));
+    window.removeEventListener('keydown', onKeyDown);
+  };
+}

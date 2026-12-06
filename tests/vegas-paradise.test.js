@@ -1,0 +1,486 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { PointsEngine, PointError } from '../server/pointsEngine.js';
+import { GameRegistry, GAME_STATUS } from '../server/gameRegistry.js';
+import {
+  VelvetSlotsEngine,
+  RoyalBlackjackEngine,
+  EmeraldRouletteEngine,
+  SkylineCrashEngine,
+  GoldenBaccaratEngine,
+  FortuneWheelEngine,
+  VegasCrapsEngine,
+  ParadiseMinesEngine,
+  NeonPlinkoEngine,
+  DiamondKenoEngine,
+  ParadiseHiLoEngine,
+  scoreBlackjackHand,
+} from '../server/gameEngines.js';
+import { createHandler } from '../server/app.js';
+
+function tmpStorePath() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vegas-paradise-'));
+  return path.join(dir, 'store.json');
+}
+
+function invokeHandler(handleRequest, { method = 'GET', url = '/', body = null, token = null } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = new Readable({ read() {} });
+    req.method = method;
+    req.url = url;
+    req.headers = {};
+    if (body) req.headers['content-type'] = 'application/json';
+    if (token) req.headers.authorization = `Bearer ${token}`;
+
+    const chunks = [];
+    let statusCode = 200;
+    let headers = {};
+    const res = new Writable({
+      write(chunk, _enc, cb) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        cb();
+      },
+    });
+    res.writeHead = (status, hdrs = {}) => {
+      statusCode = status;
+      headers = hdrs;
+      return res;
+    };
+    res.on('finish', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve({
+        status: statusCode,
+        headers,
+        text,
+        json: () => JSON.parse(text),
+      });
+    });
+    res.on('error', reject);
+
+    handleRequest(req, res).catch(reject);
+    if (body !== null) {
+      req.push(typeof body === 'string' ? body : JSON.stringify(body));
+    }
+    req.push(null);
+  });
+}
+
+test('PointsEngine handles welcome bankroll, vault transfers, daily bonus, and promos', () => {
+  const storePath = tmpStorePath();
+  const engine = new PointsEngine(storePath);
+
+  let snap = engine.getSnapshot();
+  assert.equal(snap.profile.balance, 10000);
+  assert.equal(snap.profile.vaultBalance, 0);
+  assert.equal(snap.daily.canClaim, true);
+
+  engine.vaultDeposit(4000);
+  snap = engine.getSnapshot();
+  assert.equal(snap.profile.balance, 6000);
+  assert.equal(snap.profile.vaultBalance, 4000);
+
+  assert.throws(() => engine.vaultDeposit(7000), (err) => err instanceof PointError && err.code === 'INSUFFICIENT_FUNDS');
+
+  engine.vaultWithdraw(1500);
+  snap = engine.getSnapshot();
+  assert.equal(snap.profile.balance, 7500);
+  assert.equal(snap.profile.vaultBalance, 2500);
+
+  const t0 = 1_700_000_000_000;
+  const daily = engine.claimDaily('guest', t0);
+  assert.equal(daily.reward, 1000);
+  assert.equal(daily.snapshot.profile.dailyStreak, 1);
+
+  assert.throws(
+    () => engine.claimDaily('guest', t0 + 1000),
+    (err) => err instanceof PointError && err.code === 'DAILY_COOLDOWN'
+  );
+
+  const promo = engine.redeemPromo('vegas2026');
+  assert.equal(promo.amount, 2500);
+  assert.throws(
+    () => engine.redeemPromo('VEGAS2026'),
+    (err) => err instanceof PointError && err.code === 'PROMO_ALREADY_REDEEMED'
+  );
+
+  const reloaded = new PointsEngine(storePath);
+  assert.equal(reloaded.getSnapshot().profile.balance, promo.snapshot.profile.balance);
+});
+
+test('GameRegistry enables all 11 non-poker games and keeps Poker coming_soon', () => {
+  const registry = new GameRegistry();
+  const games = registry.list();
+  assert.equal(games.length, 12);
+
+  const activeIds = [
+    'velvet-slots',
+    'royal-blackjack',
+    'emerald-roulette',
+    'skyline-crash',
+    'golden-baccarat',
+    'fortune-wheel',
+    'vegas-craps',
+    'paradise-mines',
+    'neon-plinko',
+    'diamond-keno',
+    'paradise-hilo',
+  ];
+  for (const id of activeIds) {
+    assert.equal(registry.isPlayable(id), true);
+  }
+  assert.equal(registry.get('paradise-holdem').status, GAME_STATUS.COMING_SOON);
+  assert.equal(registry.isPlayable('paradise-holdem'), false);
+});
+
+test('Game engines compute valid Blackjack, Roulette, Crash, Slots, and Baccarat outcomes', () => {
+  // Blackjack soft ace & blackjack check
+  assert.equal(scoreBlackjackHand([{ rank: 'A', suit: '♠' }, { rank: 'K', suit: '♥' }]).isBlackjack, true);
+  assert.equal(scoreBlackjackHand([{ rank: 'A', suit: '♠' }, { rank: '9', suit: '♥' }, { rank: '5', suit: '♦' }]).total, 15);
+
+  // Slots deterministic spin -> all WILD jackpot
+  const slots = new VelvetSlotsEngine(() => 0.99);
+  const spinRes = slots.spin(100);
+  assert.equal(spinRes.grid.length, 5);
+  assert.equal(spinRes.grid[0].length, 3);
+  assert.ok(spinRes.payout > 0);
+
+  // Roulette pocket 0 -> green
+  const roul = new EmeraldRouletteEngine(() => 0.0);
+  const { bets } = roul.validateBets([{ type: 'straight', value: 0, amount: 50 }], 10, 25000);
+  const roulRes = roul.spin(bets);
+  assert.equal(roulRes.pocket, 0);
+  assert.equal(roulRes.color, 'green');
+  assert.equal(roulRes.payout, 1800);
+
+  // Crash timing & cashout
+  let now = 10_000;
+  const crash = new SkylineCrashEngine(() => 0.9, () => now);
+  const round = crash.startRound({ profileId: 'guest', bet: 100 });
+  now += 5000;
+  const cashed = crash.cashout(round.roundId, 'guest');
+  assert.equal(cashed.status, 'cashed_out');
+  assert.ok(cashed.multiplier > 1.5);
+  assert.ok(cashed.payout > 150);
+
+  // Baccarat deal produces valid hands, multi-spot payouts, and persistent shoe decrement
+  const bacc = new GoldenBaccaratEngine(() => 0.25);
+  assert.equal(bacc.getShoeInfo().cardsLeft, 416);
+  const baccRes = bacc.deal({ bets: { banker: 200, pPair: 50 } });
+  assert.ok(['player', 'banker', 'tie'].includes(baccRes.outcome));
+  assert.ok(baccRes.playerTotal >= 0 && baccRes.playerTotal <= 9);
+  assert.ok(baccRes.bankerTotal >= 0 && baccRes.bankerTotal <= 9);
+  assert.ok(baccRes.cardsLeft < 416);
+
+  // Wheel of Fortune
+  const fortune = new FortuneWheelEngine(() => 0.99);
+  const fwRes = fortune.spin({ bet: 100, mode: 'classic' });
+  assert.equal(fwRes.segmentIndex, 23);
+  assert.equal(fwRes.multiplier, 25);
+  assert.equal(fwRes.payout, 2500);
+
+  // Craps
+  const craps = new VegasCrapsEngine(() => 0.5);
+  const crapsRes = craps.roll({ profileId: 'guest', bets: { pass: 100, field: 50 } });
+  assert.equal(crapsRes.dice.length, 2);
+  assert.ok(crapsRes.sum >= 2 && crapsRes.sum <= 12);
+
+  // Mines (1 mine, pick safe tile & cashout)
+  const mines = new ParadiseMinesEngine(() => 0.0);
+  const mStart = mines.startRound({ profileId: 'guest', bet: 100, mines: 1 });
+  assert.equal(mStart.status, 'active');
+
+  // Plinko
+  const plinko = new NeonPlinkoEngine(() => 0.9);
+  const pRes = plinko.drop({ bet: 100, risk: 'high' });
+  assert.equal(pRes.path.length, 12);
+  assert.equal(pRes.bucket, 12);
+  assert.equal(pRes.payout, 5000);
+
+  // Keno
+  const keno = new DiamondKenoEngine(() => 0.3);
+  const kRes = keno.draw({ bet: 100, picks: [1, 2, 3, 4, 5] });
+  assert.equal(kRes.drawn.length, 10);
+
+  // Hi-Lo
+  const hilo = new ParadiseHiLoEngine(() => 0.5);
+  const hStart = hilo.startRound({ profileId: 'guest', bet: 100 });
+  assert.equal(hStart.status, 'active');
+  assert.ok(hStart.currentCard);
+});
+
+test('HTTP play routes execute all 11 active games, remove SDK tab, and keep Poker gated', async () => {
+  const storePath = tmpStorePath();
+  let now = 50_000;
+  const { handleRequest } = createHandler({
+    storagePath: storePath,
+    crashEngine: new SkylineCrashEngine(() => 0.95, () => now),
+  });
+
+  const html = (await invokeHandler(handleRequest, { method: 'GET', url: '/' })).text;
+  assert.equal(html.includes('view-sdk'), false);
+  assert.equal(html.includes('music-track-select'), true);
+
+  const health = (await invokeHandler(handleRequest, { method: 'GET', url: '/api/health' })).json();
+  assert.equal(health.gamesActive, 11);
+  assert.equal(health.gamesCatalogCount, 12);
+
+  // 1. Slots
+  const slotsRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/velvet-slots/spin',
+    body: { bet: 100 },
+  });
+  assert.equal(slotsRes.status, 200);
+  assert.equal(slotsRes.json().grid.length, 5);
+
+  // 2. Blackjack
+  const bjStart = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/royal-blackjack/start',
+    body: { bet: 100 },
+  });
+  assert.equal(bjStart.status, 200);
+  const bjRound = bjStart.json().round;
+  if (!bjRound.settled) {
+    const bjStand = await invokeHandler(handleRequest, {
+      method: 'POST',
+      url: '/api/play/royal-blackjack/action',
+      body: { roundId: bjRound.roundId, action: 'stand' },
+    });
+    assert.equal(bjStand.status, 200);
+    assert.equal(bjStand.json().round.settled, true);
+  }
+
+  // 3. Roulette
+  const roulRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/emerald-roulette/spin',
+    body: { bets: [{ type: 'red', amount: 50 }] },
+  });
+  assert.equal(roulRes.status, 200);
+  assert.ok(roulRes.json().pocket >= 0 && roulRes.json().pocket <= 36);
+
+  // 4. Crash
+  const crashStart = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/skyline-crash/start',
+    body: { bet: 100 },
+  });
+  assert.equal(crashStart.status, 200);
+  const crashId = crashStart.json().round.roundId;
+  now += 4000;
+  const crashOut = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/skyline-crash/cashout',
+    body: { roundId: crashId },
+  });
+  assert.equal(crashOut.status, 200);
+  assert.equal(crashOut.json().round.status, 'cashed_out');
+
+  // 5. Baccarat (multi-spot & shoe check)
+  const shoeRes = await invokeHandler(handleRequest, {
+    method: 'GET',
+    url: '/api/play/golden-baccarat/shoe',
+  });
+  assert.equal(shoeRes.status, 200);
+  assert.equal(shoeRes.json().cardsLeft, 416);
+
+  const baccRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/golden-baccarat/deal',
+    body: { bets: { player: 100, pPair: 20 } },
+  });
+  assert.equal(baccRes.status, 200);
+  const baccJson = baccRes.json();
+  assert.ok(['player', 'banker', 'tie'].includes(baccJson.outcome));
+  assert.equal(baccJson.totalStake, 120);
+  assert.ok(baccJson.cardsLeft < 416);
+
+  // 6. Wheel of Fortune
+  const fwRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/fortune-wheel/spin',
+    body: { bet: 100, mode: 'classic' },
+  });
+  assert.equal(fwRes.status, 200);
+  assert.ok(fwRes.json().segmentIndex >= 0 && fwRes.json().segmentIndex < 24);
+
+  // 7. Craps
+  const crapsRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/vegas-craps/roll',
+    body: { bets: { pass: 50, field: 25 } },
+  });
+  assert.equal(crapsRes.status, 200);
+  assert.equal(crapsRes.json().dice.length, 2);
+
+  // 8. Mines
+  const minesStart = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/paradise-mines/start',
+    body: { bet: 100, mines: 1 },
+  });
+  assert.equal(minesStart.status, 200);
+  const minesRoundId = minesStart.json().round.roundId;
+  const pickRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/paradise-mines/pick',
+    body: { roundId: minesRoundId, tileIndex: 0 },
+  });
+  assert.equal(pickRes.status, 200);
+
+  // 9. Plinko
+  const plinkoRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/neon-plinko/drop',
+    body: { bet: 50, risk: 'medium' },
+  });
+  assert.equal(plinkoRes.status, 200);
+  assert.equal(plinkoRes.json().path.length, 12);
+
+  // 10. Keno
+  const kenoRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/diamond-keno/draw',
+    body: { bet: 50, picks: [3, 9, 15, 22, 31] },
+  });
+  assert.equal(kenoRes.status, 200);
+  assert.equal(kenoRes.json().drawn.length, 10);
+
+  // 11. Hi-Lo
+  const hiloStart = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/paradise-hilo/start',
+    body: { bet: 50 },
+  });
+  assert.equal(hiloStart.status, 200);
+  const hiloGuess = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/play/paradise-hilo/guess',
+    body: { roundId: hiloStart.json().round.roundId, choice: 'same' },
+  });
+  assert.equal(hiloGuess.status, 200);
+
+  // Poker stays coming_soon (409 GAME_NOT_ACTIVE)
+  const pokerWager = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/games/paradise-holdem/wager',
+    body: { amount: 100 },
+  });
+  assert.equal(pokerWager.status, 409);
+  assert.equal(pokerWager.json().error.code, 'GAME_NOT_ACTIVE');
+
+  assert.equal(html.includes('view-leaderboard'), true);
+  assert.equal(html.includes('view-friends'), true);
+  assert.equal(html.includes('auth-modal'), true);
+  assert.equal(html.includes('donate-modal'), true);
+});
+
+test('Multi-user accounts, leaderboard rankings, friend requests, and point donations work end-to-end', async () => {
+  const storePath = tmpStorePath();
+  const { handleRequest } = createHandler({ storagePath: storePath });
+
+  // Register Alice & Bob
+  const aliceSignup = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/auth/signup',
+    body: { username: 'alice', email: 'alice@vegas.test', password: 'password123', displayName: 'Alice Ace' },
+  });
+  assert.equal(aliceSignup.status, 201);
+  const aliceToken = aliceSignup.json().token;
+  assert.ok(aliceToken);
+
+  const bobSignup = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/auth/signup',
+    body: { username: 'bob', email: 'bob@vegas.test', password: 'password123', displayName: 'Bob Banker' },
+  });
+  assert.equal(bobSignup.status, 201);
+  const bobToken = bobSignup.json().token;
+
+  // Login check for Alice
+  const aliceLogin = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/auth/login',
+    body: { identifier: 'alice', password: 'password123' },
+  });
+  assert.equal(aliceLogin.status, 200);
+  assert.equal(aliceLogin.json().profile.username, 'alice');
+
+  // Alice redeems promo so she leads the Leaderboard
+  await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/points/promo',
+    token: aliceToken,
+    body: { code: 'VEGAS2026' },
+  });
+
+  // Leaderboard shows Alice #1 with VIP tier
+  const lbRes = await invokeHandler(handleRequest, {
+    method: 'GET',
+    url: '/api/leaderboard',
+    token: bobToken,
+  });
+  assert.equal(lbRes.status, 200);
+  const lb = lbRes.json().leaderboard;
+  assert.equal(lb[0].username, 'alice');
+  assert.equal(lb[0].rank, 1);
+  assert.ok(lb[0].vip && lb[0].vip.name);
+  assert.equal(lb[0].friendshipStatus, 'none');
+
+  // Cannot donate before becoming friends
+  const blockedDonate = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/donate',
+    token: aliceToken,
+    body: { toUserId: 'bob', amount: 500 },
+  });
+  assert.equal(blockedDonate.status, 403);
+
+  // Bob sends friend request to Alice from Leaderboard
+  const reqRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/request',
+    token: bobToken,
+    body: { targetUserId: 'alice' },
+  });
+  assert.equal(reqRes.status, 200);
+  assert.equal(reqRes.json().status, 'pending');
+
+  // Alice sees incoming request with Bob's VIP tier and accepts
+  const aliceFriends1 = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/friends', token: aliceToken })
+  ).json();
+  assert.equal(aliceFriends1.incomingRequests.length, 1);
+  assert.ok(aliceFriends1.incomingRequests[0].player.vip.name);
+  const reqId = aliceFriends1.incomingRequests[0].requestId;
+
+  const acceptRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/respond',
+    token: aliceToken,
+    body: { requestId: reqId, action: 'accept' },
+  });
+  assert.equal(acceptRes.status, 200);
+  assert.equal(acceptRes.json().friendsData.friends.length, 1);
+
+  // Alice donates 1,500 PP to Bob
+  const donateRes = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: '/api/friends/donate',
+    token: aliceToken,
+    body: { toUserId: 'bob', amount: 1500 },
+  });
+  assert.equal(donateRes.status, 200);
+  assert.equal(donateRes.json().snapshot.profile.balance, 11000);
+
+  const bobState = (
+    await invokeHandler(handleRequest, { method: 'GET', url: '/api/state', token: bobToken })
+  ).json();
+  assert.equal(bobState.profile.balance, 11500);
+  assert.equal(bobState.ledger[0].type, 'DONATION_RECEIVED');
+});

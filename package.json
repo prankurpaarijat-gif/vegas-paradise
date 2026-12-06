@@ -1,0 +1,14 @@
+{
+  "name": "vegas-paradise",
+  "version": "1.0.0",
+  "description": "Vegas Paradise — Luxury virtual gambling lounge with a persistent point system, vault, VIP tiers, and an extensible plugin architecture for future games.",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

@@ -1,0 +1,680 @@
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PointsEngine, PointError, VIP_TIERS } from './pointsEngine.js';
+import { SupabaseStore } from './supabaseStore.js';
+import { GameRegistry } from './gameRegistry.js';
+import {
+  VelvetSlotsEngine,
+  RoyalBlackjackEngine,
+  EmeraldRouletteEngine,
+  SkylineCrashEngine,
+  GoldenBaccaratEngine,
+  FortuneWheelEngine,
+  VegasCrapsEngine,
+  ParadiseMinesEngine,
+  NeonPlinkoEngine,
+  DiamondKenoEngine,
+  ParadiseHiLoEngine,
+} from './gameEngines.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_PUBLIC_DIR = path.resolve(__dirname, '../public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new PointError('PAYLOAD_TOO_LARGE', 'Request body too large', 413));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new PointError('INVALID_JSON', 'Malformed JSON body', 400));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function serveStatic(reqPath, publicDir, res) {
+  const cleanUrl = reqPath.split('?')[0];
+  const relative = cleanUrl === '/' ? 'index.html' : cleanUrl.replace(/^\/+/, '');
+  const resolved = path.resolve(publicDir, relative);
+  if (!resolved.startsWith(publicDir)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Forbidden');
+    return;
+  }
+
+  let target = resolved;
+  if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+    const ext = path.extname(target);
+    if (!ext) {
+      target = path.join(publicDir, 'index.html');
+    } else {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Not Found');
+      return;
+    }
+  }
+
+  const ext = path.extname(target).toLowerCase();
+  const mime = MIME_TYPES[ext] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': mime });
+  fs.createReadStream(target).pipe(res);
+}
+
+export function createStoreFromEnv(storagePath) {
+  const url = process.env.SUPABASE_URL;
+  const anonKey = process.env.SUPABASE_ANON_KEY;
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (url && anonKey && serviceRoleKey) {
+    return {
+      storageMode: 'cloud',
+      store: new SupabaseStore({ url, anonKey, serviceRoleKey }),
+    };
+  }
+  return {
+    storageMode: 'local',
+    store: new PointsEngine(storagePath),
+  };
+}
+
+export function createHandler({
+  storagePath = path.resolve(__dirname, '../data/store.json'),
+  publicDir = DEFAULT_PUBLIC_DIR,
+  engine = null,
+  storageMode = null,
+  registry = new GameRegistry(),
+  slotsEngine = new VelvetSlotsEngine(),
+  blackjackEngine = new RoyalBlackjackEngine(),
+  rouletteEngine = new EmeraldRouletteEngine(),
+  crashEngine = new SkylineCrashEngine(),
+  baccaratEngine = new GoldenBaccaratEngine(),
+  fortuneEngine = new FortuneWheelEngine(),
+  crapsEngine = new VegasCrapsEngine(),
+  minesEngine = new ParadiseMinesEngine(),
+  plinkoEngine = new NeonPlinkoEngine(),
+  kenoEngine = new DiamondKenoEngine(),
+  hiloEngine = new ParadiseHiLoEngine(),
+} = {}) {
+  let store = engine;
+  let mode = storageMode;
+  if (!store) {
+    const resolved = createStoreFromEnv(storagePath);
+    store = resolved.store;
+    mode = mode || resolved.storageMode;
+  } else {
+    mode = mode || (store instanceof SupabaseStore ? 'cloud' : 'local');
+  }
+
+  async function resolveUserId(req, allowGuestFallback = true) {
+    const authHdr = req.headers?.authorization || '';
+    const token = authHdr.startsWith('Bearer ') ? authHdr.slice(7).trim() : null;
+    if (token) {
+      const uid = await store.verifyToken(token);
+      if (uid) return { userId: uid, authenticated: true };
+      if (mode === 'cloud') {
+        throw new PointError('AUTH_INVALID', 'Session expired or invalid. Please sign in again.', 401);
+      }
+    }
+    if (mode === 'cloud' || !allowGuestFallback) {
+      throw new PointError('AUTH_REQUIRED', 'Please sign in or create an account to continue.', 401);
+    }
+    return { userId: 'guest', authenticated: false };
+  }
+
+  function requirePlayable(gameId, bet = null) {
+    const game = registry.get(gameId);
+    if (!game) {
+      throw new PointError('GAME_NOT_FOUND', `Unknown game "${gameId}"`, 404);
+    }
+    if (!registry.isPlayable(gameId)) {
+      throw new PointError(
+        'GAME_NOT_ACTIVE',
+        `${game.name} is currently "${game.status}" and not open for play.`,
+        409
+      );
+    }
+    if (bet !== null) {
+      if (!Number.isInteger(bet) || bet < game.minBet || bet > game.maxBet) {
+        throw new PointError(
+          'BET_OUT_OF_RANGE',
+          `Bet must be an integer between ${game.minBet} and ${game.maxBet} PP`,
+          400
+        );
+      }
+    }
+    return game;
+  }
+
+  const handleRequest = async (req, res) => {
+    const url = new URL(req.url || '/', 'http://localhost');
+    const pathname = url.pathname;
+    const method = req.method || 'GET';
+
+    if (!pathname.startsWith('/api/')) {
+      if (method !== 'GET' && method !== 'HEAD') {
+        res.writeHead(405);
+        res.end('Method Not Allowed');
+        return;
+      }
+      serveStatic(pathname, publicDir, res);
+      return;
+    }
+
+    try {
+      if (method === 'GET' && pathname === '/api/health') {
+        return sendJson(res, 200, {
+          ok: true,
+          service: 'vegas-paradise',
+          storageMode: mode,
+          gamesActive: registry.list().filter((g) => registry.isPlayable(g.id)).length,
+          gamesCatalogCount: registry.list().length,
+        });
+      }
+
+      if (method === 'GET' && pathname === '/api/games') {
+        const category = url.searchParams.get('category');
+        return sendJson(res, 200, { ok: true, games: registry.list(category) });
+      }
+
+      // -----------------------------------------------------------------------
+      // Auth Routes (Cloud & Local Multi-User Accounts)
+      // -----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/api/auth/signup') {
+        const body = await readJsonBody(req);
+        const result = await store.registerAccount({
+          username: body.username,
+          email: body.email,
+          password: body.password,
+          displayName: body.displayName,
+        });
+        return sendJson(res, 201, {
+          ok: true,
+          storageMode: mode,
+          token: result.token,
+          ...result.snapshot,
+          vipTiers: VIP_TIERS,
+          games: registry.list(),
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody(req);
+        const result = await store.loginAccount({
+          identifier: body.identifier || body.email || body.username,
+          password: body.password,
+        });
+        return sendJson(res, 200, {
+          ok: true,
+          storageMode: mode,
+          token: result.token,
+          ...result.snapshot,
+          vipTiers: VIP_TIERS,
+          games: registry.list(),
+        });
+      }
+
+      if (method === 'GET' && pathname === '/api/state') {
+        try {
+          const { userId, authenticated } = await resolveUserId(req, true);
+          const snapshot = await store.getSnapshot(userId);
+          return sendJson(res, 200, {
+            ok: true,
+            authenticated,
+            storageMode: mode,
+            ...snapshot,
+            vipTiers: VIP_TIERS,
+            games: registry.list(),
+          });
+        } catch (err) {
+          if (err instanceof PointError && err.status === 401 && mode === 'cloud') {
+            return sendJson(res, 200, {
+              ok: true,
+              authenticated: false,
+              storageMode: mode,
+              profile: null,
+              vipTiers: VIP_TIERS,
+              games: registry.list(),
+            });
+          }
+          throw err;
+        }
+      }
+
+      // Authenticated / Active Player Routes
+      const { userId } = await resolveUserId(req, true);
+
+      if (method === 'POST' && pathname === '/api/profile/rename') {
+        const body = await readJsonBody(req);
+        const snapshot = await store.updateDisplayName(body.displayName, userId);
+        return sendJson(res, 200, { ok: true, ...snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/profile/reset') {
+        const snapshot = await store.resetActiveProfile(userId);
+        return sendJson(res, 200, { ok: true, ...snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/points/daily') {
+        const result = await store.claimDaily(userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/points/faucet') {
+        const result = await store.claimFaucet(userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/points/promo') {
+        const body = await readJsonBody(req);
+        const result = await store.redeemPromo(body.code, userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/points/package') {
+        const body = await readJsonBody(req);
+        const result = await store.purchaseSimulatedPackage(body.packageId, userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/vault/deposit') {
+        const body = await readJsonBody(req);
+        const result = await store.vaultDeposit(Number(body.amount), userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/vault/withdraw') {
+        const body = await readJsonBody(req);
+        const result = await store.vaultWithdraw(Number(body.amount), userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      // -----------------------------------------------------------------------
+      // Leaderboard, Friends & Donations
+      // -----------------------------------------------------------------------
+      if (method === 'GET' && pathname === '/api/leaderboard') {
+        const query = url.searchParams.get('q') || '';
+        const leaderboard = await store.getLeaderboard(userId, query);
+        return sendJson(res, 200, { ok: true, leaderboard });
+      }
+
+      if (method === 'GET' && pathname === '/api/friends') {
+        const friendsData = await store.getFriendsData(userId);
+        return sendJson(res, 200, { ok: true, ...friendsData });
+      }
+
+      if (method === 'POST' && pathname === '/api/friends/request') {
+        const body = await readJsonBody(req);
+        const result = await store.sendFriendRequest(userId, String(body.targetUserId || ''));
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/friends/respond') {
+        const body = await readJsonBody(req);
+        const result = await store.respondFriendRequest(
+          userId,
+          String(body.requestId || ''),
+          String(body.action || '')
+        );
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/friends/remove') {
+        const body = await readJsonBody(req);
+        const result = await store.removeFriend(userId, String(body.friendId || ''));
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (method === 'POST' && pathname === '/api/friends/donate') {
+        const body = await readJsonBody(req);
+        const result = await store.donatePoints(
+          userId,
+          String(body.toUserId || ''),
+          Number(body.amount)
+        );
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      const waitlistMatch = pathname.match(/^\/api\/games\/([a-z0-9-]+)\/waitlist$/);
+      if (method === 'POST' && waitlistMatch) {
+        const gameId = waitlistMatch[1];
+        if (!registry.get(gameId)) {
+          throw new PointError('GAME_NOT_FOUND', `Unknown game "${gameId}"`, 404);
+        }
+        const result = await store.toggleGameWaitlist(gameId, userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      // -----------------------------------------------------------------------
+      // Authoritative Play Routes (all 11 active games; Poker stays gated)
+      // -----------------------------------------------------------------------
+      if (method === 'POST' && pathname === '/api/play/velvet-slots/spin') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('velvet-slots', bet);
+        await store.placeWager({ gameId: 'velvet-slots', amount: bet }, userId);
+        const result = slotsEngine.spin(bet);
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'velvet-slots', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/royal-blackjack/start') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('royal-blackjack', bet);
+        await store.placeWager({ gameId: 'royal-blackjack', amount: bet }, userId);
+        const round = blackjackEngine.startRound({ profileId: userId, bet });
+        const final =
+          round.settled && round.payout > 0
+            ? await store.settlePayout({ gameId: 'royal-blackjack', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/royal-blackjack/action') {
+        const body = await readJsonBody(req);
+        requirePlayable('royal-blackjack');
+        const action = String(body.action || '');
+        const roundId = String(body.roundId || '');
+        if (action === 'double') {
+          const extraBet = blackjackEngine.prepareDouble({ roundId, profileId: userId });
+          await store.placeWager({ gameId: 'royal-blackjack', amount: extraBet, roundId }, userId);
+        }
+        const round = blackjackEngine.act({ roundId, profileId: userId, action });
+        const final =
+          round.settled && round.payout > 0
+            ? await store.settlePayout({ gameId: 'royal-blackjack', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/emerald-roulette/spin') {
+        const body = await readJsonBody(req);
+        const game = requirePlayable('emerald-roulette');
+        const { bets, totalAmount } = rouletteEngine.validateBets(body.bets, game.minBet, game.maxBet);
+        await store.placeWager({ gameId: 'emerald-roulette', amount: totalAmount }, userId);
+        const result = rouletteEngine.spin(bets);
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'emerald-roulette', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, totalStake: totalAmount, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/skyline-crash/start') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('skyline-crash', bet);
+        const wagerRes = await store.placeWager({ gameId: 'skyline-crash', amount: bet }, userId);
+        const round = crashEngine.startRound({
+          profileId: userId,
+          bet,
+          autoCashout: body.autoCashout ?? null,
+        });
+        return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
+      }
+
+      if (method === 'GET' && pathname === '/api/play/skyline-crash/status') {
+        requirePlayable('skyline-crash');
+        const roundId = url.searchParams.get('roundId') || '';
+        const status = crashEngine.getStatus(roundId, userId);
+        if (status.needsSettlement && status.payout > 0) {
+          await store.settlePayout({ gameId: 'skyline-crash', amount: status.payout, roundId }, userId);
+          delete status.needsSettlement;
+        }
+        return sendJson(res, 200, { ok: true, round: status, snapshot: await store.getSnapshot(userId) });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/skyline-crash/cashout') {
+        const body = await readJsonBody(req);
+        requirePlayable('skyline-crash');
+        const round = crashEngine.cashout(String(body.roundId || ''), userId);
+        const final =
+          round.status === 'cashed_out' && round.payout > 0
+            ? await store.settlePayout({ gameId: 'skyline-crash', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      if (method === 'GET' && pathname === '/api/play/golden-baccarat/shoe') {
+        requirePlayable('golden-baccarat');
+        return sendJson(res, 200, { ok: true, ...baccaratEngine.getShoeInfo() });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/golden-baccarat/deal') {
+        const body = await readJsonBody(req);
+        const game = requirePlayable('golden-baccarat');
+        const rawBets = body.bets
+          ? body.bets
+          : body.side
+            ? { [String(body.side).toLowerCase()]: Number(body.bet) }
+            : null;
+        const { bets, totalStake } = baccaratEngine.validateBets(rawBets, game.minBet, game.maxBet);
+        await store.placeWager({ gameId: 'golden-baccarat', amount: totalStake }, userId);
+        const result = baccaratEngine.deal({ bets });
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'golden-baccarat', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, {
+          ok: true,
+          ...result,
+          totalStake,
+          net: result.payout - totalStake,
+          snapshot: final.snapshot,
+        });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/fortune-wheel/spin') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('fortune-wheel', bet);
+        await store.placeWager({ gameId: 'fortune-wheel', amount: bet }, userId);
+        const result = fortuneEngine.spin({ bet, mode: String(body.mode || 'classic') });
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'fortune-wheel', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
+      }
+
+      if (method === 'GET' && pathname === '/api/play/vegas-craps/state') {
+        requirePlayable('vegas-craps');
+        return sendJson(res, 200, { ok: true, ...crapsEngine.getTable(userId) });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/vegas-craps/roll') {
+        const body = await readJsonBody(req);
+        const game = requirePlayable('vegas-craps');
+        const rawBets = body.bets || {};
+        const totalStake = Object.values(rawBets).reduce((s, v) => s + Number(v || 0), 0);
+        if (!Number.isInteger(totalStake) || totalStake < game.minBet || totalStake > game.maxBet) {
+          throw new PointError(
+            'BET_OUT_OF_RANGE',
+            `Total craps stake must be between ${game.minBet} and ${game.maxBet} PP`
+          );
+        }
+        await store.placeWager({ gameId: 'vegas-craps', amount: totalStake }, userId);
+        const result = crapsEngine.roll({ profileId: userId, bets: rawBets });
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'vegas-craps', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-mines/start') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('paradise-mines', bet);
+        const wagerRes = await store.placeWager({ gameId: 'paradise-mines', amount: bet }, userId);
+        const round = minesEngine.startRound({
+          profileId: userId,
+          bet,
+          mines: Number(body.mines || 3),
+        });
+        return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-mines/pick') {
+        const body = await readJsonBody(req);
+        requirePlayable('paradise-mines');
+        const round = minesEngine.pick({
+          roundId: String(body.roundId || ''),
+          profileId: userId,
+          tileIndex: Number(body.tileIndex),
+        });
+        const final =
+          round.status === 'cashed_out' && round.payout > 0
+            ? await store.settlePayout({ gameId: 'paradise-mines', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-mines/cashout') {
+        const body = await readJsonBody(req);
+        requirePlayable('paradise-mines');
+        const round = minesEngine.cashout({ roundId: String(body.roundId || ''), profileId: userId });
+        const final =
+          round.payout > 0
+            ? await store.settlePayout({ gameId: 'paradise-mines', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/neon-plinko/drop') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('neon-plinko', bet);
+        await store.placeWager({ gameId: 'neon-plinko', amount: bet }, userId);
+        const result = plinkoEngine.drop({ bet, risk: String(body.risk || 'medium') });
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'neon-plinko', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/diamond-keno/draw') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('diamond-keno', bet);
+        await store.placeWager({ gameId: 'diamond-keno', amount: bet }, userId);
+        const result = kenoEngine.draw({ bet, picks: body.picks });
+        const final =
+          result.payout > 0
+            ? await store.settlePayout({ gameId: 'diamond-keno', amount: result.payout }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-hilo/start') {
+        const body = await readJsonBody(req);
+        const bet = Number(body.bet);
+        requirePlayable('paradise-hilo', bet);
+        const wagerRes = await store.placeWager({ gameId: 'paradise-hilo', amount: bet }, userId);
+        const round = hiloEngine.startRound({ profileId: userId, bet });
+        return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-hilo/guess') {
+        const body = await readJsonBody(req);
+        requirePlayable('paradise-hilo');
+        const round = hiloEngine.guess({
+          roundId: String(body.roundId || ''),
+          profileId: userId,
+          choice: String(body.choice || ''),
+        });
+        return sendJson(res, 200, { ok: true, round, snapshot: await store.getSnapshot(userId) });
+      }
+
+      if (method === 'POST' && pathname === '/api/play/paradise-hilo/cashout') {
+        const body = await readJsonBody(req);
+        requirePlayable('paradise-hilo');
+        const round = hiloEngine.cashout({ roundId: String(body.roundId || ''), profileId: userId });
+        const final =
+          round.payout > 0
+            ? await store.settlePayout({ gameId: 'paradise-hilo', amount: round.payout, roundId: round.roundId }, userId)
+            : { snapshot: await store.getSnapshot(userId) };
+        return sendJson(res, 200, { ok: true, round, snapshot: final.snapshot });
+      }
+
+      // Generic Game SDK endpoints (also gated by registry.isPlayable)
+      const gameActionMatch = pathname.match(/^\/api\/games\/([a-z0-9-]+)\/(wager|payout)$/);
+      if (method === 'POST' && gameActionMatch) {
+        const [, gameId, action] = gameActionMatch;
+        const body = await readJsonBody(req);
+        const amount = Number(body.amount);
+        requirePlayable(gameId, action === 'wager' ? amount : null);
+        if (action === 'wager') {
+          const result = await store.placeWager({ gameId, amount, roundId: body.roundId || null }, userId);
+          return sendJson(res, 200, { ok: true, ...result });
+        }
+        const result = await store.settlePayout({ gameId, amount, roundId: body.roundId || null }, userId);
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      return sendJson(res, 404, {
+        ok: false,
+        error: { code: 'NOT_FOUND', message: `Route ${method} ${pathname} not found` },
+      });
+    } catch (err) {
+      if (err instanceof PointError) {
+        return sendJson(res, err.status, {
+          ok: false,
+          error: { code: err.code, message: err.message },
+        });
+      }
+      return sendJson(res, 500, {
+        ok: false,
+        error: { code: 'INTERNAL_ERROR', message: 'Unexpected server error' },
+      });
+    }
+  };
+
+  return { handleRequest, store, storageMode: mode, registry };
+}
+
+export function createApp(options = {}) {
+  const { handleRequest, store, storageMode, registry } = createHandler(options);
+  const server = http.createServer(handleRequest);
+  return { server, store, storageMode, registry };
+}

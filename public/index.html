@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vegas Paradise — Virtual Lounge &amp; Point System</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="vegas-spotlights" aria-hidden="true">
+      <div class="beam beam-1"></div>
+      <div class="beam beam-2"></div>
+      <div class="beam beam-3"></div>
+    </div>
+    <canvas id="vegasCanvas" aria-hidden="true"></canvas>
+
+    <div class="app-shell">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-nav-btn" class="icon-btn mobile-only" aria-label="Toggle navigation">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M3 6h18M3 12h18M3 18h18" stroke-linecap="round" />
+            </svg>
+          </button>
+          <a href="#lobby" class="brand" data-nav="lobby">
+            <span class="brand-emblem" aria-hidden="true">
+              <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+                <path d="M16 3L28 12L16 29L4 12L16 3Z" stroke="url(#goldGrad)" stroke-width="2" fill="rgba(212,175,55,0.14)" />
+                <path d="M4 12H28M16 3L11 12L16 29L21 12L16 3Z" stroke="url(#goldGrad)" stroke-width="1.3" opacity="0.85" />
+                <defs>
+                  <linearGradient id="goldGrad" x1="4" y1="3" x2="28" y2="29" gradientUnits="userSpaceOnUse">
+                    <stop stop-color="#f7df94" />
+                    <stop offset="1" stop-color="#b68924" />
+                  </linearGradient>
+                </defs>
+              </svg>
+            </span>
+            <span class="brand-text">
+              <span class="brand-title">VEGAS PARADISE</span>
+              <span class="brand-sub">VIRTUAL LOUNGE</span>
+            </span>
+          </a>
+        </div>
+
+        <div class="topbar-wallet">
+          <div class="wallet-pill" title="Active Play Balance">
+            <span class="wallet-label">CHIPS</span>
+            <span id="hdr-balance" class="wallet-value tabular">0 PP</span>
+            <button id="hdr-cashier-btn" class="pill-cta" type="button">+ Cashier</button>
+          </div>
+          <div class="wallet-pill vault-pill" title="Protected Paradise Vault">
+            <span class="wallet-label">VAULT</span>
+            <span id="hdr-vault" class="wallet-value tabular">0 PP</span>
+          </div>
+          <button id="hdr-daily-btn" class="daily-pill" type="button">
+            <span class="pulse-dot" id="hdr-daily-dot"></span>
+            <span id="hdr-daily-text">Daily Drop</span>
+          </button>
+        </div>
+
+        <div class="topbar-profile">
+          <div class="music-picker-group">
+            <button id="music-toggle-btn" class="audio-pill" type="button" title="Toggle Casino Lounge Music">♪ Music: ON</button>
+            <select id="music-track-select" class="music-select" aria-label="Select Casino Music Track"></select>
+          </div>
+          <button id="sfx-toggle-btn" class="audio-pill" type="button" title="Toggle Casino Sound Effects">SFX: ON</button>
+          <button id="fx-toggle-btn" class="audio-pill" type="button" title="Toggle Vegas Spotlights &amp; Particles">FX: ON</button>
+          <div id="hdr-vip-badge" class="vip-chip">Bronze Lounge</div>
+          <button id="profile-modal-btn" class="profile-btn" type="button">
+            <span id="hdr-avatar" class="avatar-dot">H</span>
+            <span id="hdr-player-name" class="player-name">High Roller</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <!-- Sidebar Navigation -->
+        <aside id="sidebar" class="sidebar">
+          <nav class="nav-list" aria-label="Primary navigation">
+            <button class="nav-item active" data-view="lobby" type="button">
+              <span class="nav-icon">◆</span>
+              <span>Paradise Lobby</span>
+            </button>
+            <button class="nav-item" data-view="games" type="button">
+              <span class="nav-icon">♠</span>
+              <span>Game Lounge</span>
+              <span class="nav-tag live-tag" id="nav-games-tag">11 Live</span>
+            </button>
+            <button class="nav-item" data-view="cashier" type="button">
+              <span class="nav-icon">◈</span>
+              <span>Cashier &amp; Vault</span>
+            </button>
+            <button class="nav-item" data-view="leaderboard" type="button">
+              <span class="nav-icon">🏆</span>
+              <span>Leaderboard</span>
+            </button>
+            <button class="nav-item" data-view="friends" type="button">
+              <span class="nav-icon">👥</span>
+              <span>Friends</span>
+              <span class="nav-tag hidden" id="friends-req-badge">0</span>
+            </button>
+            <button class="nav-item" data-view="vip" type="button">
+              <span class="nav-icon">♛</span>
+              <span>VIP Club</span>
+            </button>
+            <button class="nav-item" data-view="ledger" type="button">
+              <span class="nav-icon">☰</span>
+              <span>Point Ledger</span>
+            </button>
+          </nav>
+
+          <div class="sidebar-footer">
+            <div class="vip-mini-card">
+              <div class="vip-mini-head">
+                <div id="side-vip-crest" class="vip-mini-crest"></div>
+                <div style="flex:1;min-width:0;">
+                  <div class="vip-mini-top">
+                    <span id="side-vip-name">Bronze Lounge</span>
+                    <span id="side-xp-text" class="tabular">0 XP</span>
+                  </div>
+                  <div class="progress-track">
+                    <div id="side-vip-progress" class="progress-fill" style="width: 0%"></div>
+                  </div>
+                </div>
+              </div>
+              <div id="side-vip-next" class="vip-mini-sub">Next tier progress</div>
+            </div>
+            <p class="play-notice">
+              Virtual Paradise Points (PP) only. No real-money wagering.
+            </p>
+          </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+          <!-- VIEW: LOBBY -->
+          <section id="view-lobby" class="view active">
+            <div class="hero-banner">
+              <div class="hero-copy">
+                <span class="eyebrow">STRIP EDITION · VIRTUAL POINT ECONOMY</span>
+                <h1>Welcome to <span class="gold-text">Vegas Paradise</span></h1>
+                <p>
+                  Your luxury bankroll, secure Paradise Vault, VIP club tiers, and 11 animated casino suites
+                  are open—with 5 lounge soundtracks and Paradise Hold’em coming soon.
+                </p>
+                <div class="hero-actions">
+                  <button id="lobby-claim-daily" class="btn btn-gold" type="button">Claim Daily Bonus</button>
+                  <button class="btn btn-outline" data-goto="games" type="button">Enter Game Lounge</button>
+                  <button class="btn btn-ghost" data-goto="cashier" type="button">Manage Vault &amp; Chips</button>
+                </div>
+              </div>
+              <div class="hero-stat-panel">
+                <div class="hero-stat-label">TOTAL NET WORTH</div>
+                <div id="lobby-net-worth" class="hero-net-worth tabular">10,000 PP</div>
+                <div class="hero-stat-grid">
+                  <div>
+                    <span class="stat-k">Active Chips</span>
+                    <span id="lobby-balance" class="stat-v tabular">10,000 PP</span>
+                  </div>
+                  <div>
+                    <span class="stat-k">Vault Reserve</span>
+                    <span id="lobby-vault" class="stat-v tabular">0 PP</span>
+                  </div>
+                  <div>
+                    <span class="stat-k">Daily Streak</span>
+                    <span id="lobby-streak" class="stat-v tabular">0 Days</span>
+                  </div>
+                  <div>
+                    <span class="stat-k">VIP Multiplier</span>
+                    <span id="lobby-mult" class="stat-v tabular">1.0x</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="section-head">
+              <div>
+                <h2>Quick Point Desk</h2>
+                <p class="muted">Claim bonuses, redeem codes, or top up your active chip stack.</p>
+              </div>
+            </div>
+
+            <div class="cards-grid three-col">
+              <article class="glass-card">
+                <div class="card-kicker">DAILY PARADISE DROP</div>
+                <h3>Streak Bonus</h3>
+                <p class="muted" id="lobby-daily-desc">Claim free Paradise Points every 24 hours with streak multipliers.</p>
+                <div class="card-metric tabular" id="lobby-daily-reward">+1,000 PP</div>
+                <button id="card-daily-btn" class="btn btn-gold full-width" type="button">Claim Now</button>
+              </article>
+
+              <article class="glass-card">
+                <div class="card-kicker">PROMO REDEMPTION</div>
+                <h3>VIP Code Desk</h3>
+                <p class="muted">Try <code>VEGAS2026</code>, <code>PARADISEVIP</code>, or <code>HIGHROLLER</code>.</p>
+                <form id="lobby-promo-form" class="inline-form">
+                  <input id="lobby-promo-input" type="text" placeholder="Enter code..." autocomplete="off" />
+                  <button class="btn btn-outline" type="submit">Redeem</button>
+                </form>
+              </article>
+
+              <article class="glass-card">
+                <div class="card-kicker">CAREER FLOOR STATS</div>
+                <h3>Lounge Activity</h3>
+                <p class="muted" id="lobby-floor-summary">
+                  5 games live · Poker coming soon.
+                </p>
+                <div class="card-metric tabular"><span id="lobby-games-played">0</span> Rounds · Best <span id="lobby-biggest-win">0 PP</span></div>
+                <button class="btn btn-outline full-width" data-goto="games" type="button">Open Game Floor</button>
+              </article>
+            </div>
+
+            <div class="section-head">
+              <div>
+                <h2>Featured Casino Floor</h2>
+                <p class="muted">Click any live suite to launch immediately, or watchlist Paradise Hold’em.</p>
+              </div>
+              <button class="btn btn-ghost" data-goto="games" type="button">View All →</button>
+            </div>
+            <div id="lobby-games-preview" class="games-grid"></div>
+          </section>
+
+          <!-- VIEW: GAME LOUNGE -->
+          <section id="view-games" class="view">
+            <div class="section-head wrap">
+              <div>
+                <span class="eyebrow">PLAYABLE CASINO FLOOR · POKER COMING SOON</span>
+                <h2>Game Lounge</h2>
+                <p class="muted">
+                  Launch Slots, Blackjack, Roulette, Crash, or Baccarat right in the stage below. Paradise Hold’em remains on waitlist.
+                </p>
+              </div>
+              <div id="game-category-filters" class="filter-pills">
+                <button class="pill active" data-cat="All" type="button">All</button>
+                <button class="pill" data-cat="Slots" type="button">Slots</button>
+                <button class="pill" data-cat="Table Games" type="button">Table Games</button>
+                <button class="pill" data-cat="Wheel & Shows" type="button">Wheel &amp; Shows</button>
+                <button class="pill" data-cat="Card Games" type="button">Card Games</button>
+                <button class="pill" data-cat="Lottery & Keno" type="button">Lottery &amp; Keno</button>
+                <button class="pill" data-cat="Arcade" type="button">Arcade</button>
+                <button class="pill" data-cat="Poker" type="button">Poker</button>
+              </div>
+            </div>
+
+            <!-- Live Game Stage -->
+            <div id="game-stage-shell" class="stage-shell">
+              <div id="game-stage-toolbar" class="stage-toolbar hidden">
+                <span class="stage-live-indicator">● LIVE SESSION</span>
+                <button id="close-stage-btn" class="btn btn-ghost btn-sm" type="button">Leave Table</button>
+              </div>
+              <div id="game-stage-mount" class="stage-placeholder">
+                <div class="stage-badge">VEGAS PARADISE GAME STAGE</div>
+                <h3>Select Any Live Game Below to Play</h3>
+                <p class="muted">
+                  Slots, Wheel of Fortune, Roulette, Blackjack, Royal Vegas Baccarat, Craps, Mines, Plinko, Crash, Keno &amp; Hi-Lo.
+                </p>
+              </div>
+            </div>
+
+            <div id="games-catalog-grid" class="games-grid"></div>
+          </section>
+
+          <!-- VIEW: CASHIER & VAULT -->
+          <section id="view-cashier" class="view">
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">BANKROLL MANAGEMENT</span>
+                <h2>Cashier &amp; Paradise Vault</h2>
+                <p class="muted">Protect points in your Vault, reload when low, or claim simulated chip grants.</p>
+              </div>
+            </div>
+
+            <div class="cards-grid two-col">
+              <article class="glass-card">
+                <div class="card-kicker">VAULT TRANSFER</div>
+                <h3>Move Chips Between Balance &amp; Vault</h3>
+                <div class="vault-balances">
+                  <div>
+                    <span class="stat-k">Active Chips</span>
+                    <strong id="cashier-balance" class="tabular">0 PP</strong>
+                  </div>
+                  <div>
+                    <span class="stat-k">Vault Balance</span>
+                    <strong id="cashier-vault" class="tabular">0 PP</strong>
+                  </div>
+                </div>
+                <div class="field-group">
+                  <label for="vault-amount-input">Transfer Amount (PP)</label>
+                  <input id="vault-amount-input" type="number" min="1" step="100" value="1000" />
+                  <div class="quick-chips">
+                    <button class="chip-btn" data-vault-pct="0.25" type="button">25% Active</button>
+                    <button class="chip-btn" data-vault-pct="0.5" type="button">50% Active</button>
+                    <button class="chip-btn" data-vault-pct="1" type="button">All Active</button>
+                    <button class="chip-btn" data-vault-withdraw-all="true" type="button">All Vault</button>
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button id="vault-deposit-btn" class="btn btn-gold" type="button">Secure to Vault</button>
+                  <button id="vault-withdraw-btn" class="btn btn-outline" type="button">Withdraw to Chips</button>
+                </div>
+              </article>
+
+              <article class="glass-card">
+                <div class="card-kicker">RELOAD &amp; PROMOS</div>
+                <h3>Faucet &amp; Promo Desk</h3>
+                <div class="sub-panel">
+                  <div>
+                    <strong>Emergency Chip Reload</strong>
+                    <p class="muted" id="faucet-status-text">Available when active balance drops below 500 PP.</p>
+                  </div>
+                  <button id="faucet-claim-btn" class="btn btn-outline" type="button">Claim Reload</button>
+                </div>
+                <hr class="divider" />
+                <form id="cashier-promo-form" class="field-group">
+                  <label for="cashier-promo-input">Redeem Promo Code</label>
+                  <div class="inline-form">
+                    <input id="cashier-promo-input" type="text" placeholder="e.g. VEGAS2026" autocomplete="off" />
+                    <button class="btn btn-gold" type="submit">Apply</button>
+                  </div>
+                  <div class="promo-hints">
+                    <span>Available codes:</span>
+                    <button class="code-chip" data-fill-promo="VEGAS2026" type="button">VEGAS2026</button>
+                    <button class="code-chip" data-fill-promo="PARADISEVIP" type="button">PARADISEVIP</button>
+                    <button class="code-chip" data-fill-promo="HIGHROLLER" type="button">HIGHROLLER</button>
+                  </div>
+                </form>
+              </article>
+            </div>
+
+            <div class="section-head">
+              <div>
+                <h3>Simulated Chip Packs</h3>
+                <p class="muted">Instant virtual point grants for testing bankroll levels and VIP progression (no real money).</p>
+              </div>
+            </div>
+            <div class="cards-grid three-col">
+              <article class="glass-card pack-card">
+                <div class="card-kicker">STARTER STACK</div>
+                <div class="pack-amount tabular">5,000 PP</div>
+                <p class="muted">+500 VIP XP included</p>
+                <button class="btn btn-outline full-width" data-pack="starter" type="button">Grant Starter Stack</button>
+              </article>
+              <article class="glass-card pack-card featured-pack">
+                <div class="card-kicker">STRIP HIGH ROLLER</div>
+                <div class="pack-amount tabular gold-text">25,000 PP</div>
+                <p class="muted">+2,500 VIP XP included</p>
+                <button class="btn btn-gold full-width" data-pack="highroller" type="button">Grant High Roller</button>
+              </article>
+              <article class="glass-card pack-card">
+                <div class="card-kicker">PENTHOUSE VAULT PACK</div>
+                <div class="pack-amount tabular">100,000 PP</div>
+                <p class="muted">+10,000 VIP XP included</p>
+                <button class="btn btn-outline full-width" data-pack="penthouse" type="button">Grant Penthouse Pack</button>
+              </article>
+            </div>
+          </section>
+
+          <!-- VIEW: VIP CLUB -->
+          <section id="view-vip" class="view">
+            <div class="section-head">
+              <div>
+                <span class="eyebrow">LOYALTY PROGRAM</span>
+                <h2>Vegas Paradise VIP Club</h2>
+                <p class="muted">Earn XP from daily drops, promos, and future wagers to boost multipliers and reload perks.</p>
+              </div>
+            </div>
+
+            <div class="glass-card vip-hero-card">
+              <div class="vip-hero-row">
+                <div class="vip-hero-identity">
+                  <div id="vip-hero-crest" class="vip-hero-crest"></div>
+                  <div>
+                    <div class="card-kicker">CURRENT LOUNGE RANK</div>
+                    <h3 id="vip-current-title">Bronze Lounge</h3>
+                    <div class="muted" id="vip-current-perk-line">Entry VIP Lounge Status</div>
+                  </div>
+                </div>
+                <div class="vip-xp-readout tabular">
+                  <span id="vip-xp-current">0 XP</span>
+                  <span class="muted" id="vip-xp-target">/ 5,000 XP</span>
+                </div>
+              </div>
+              <div class="progress-track lg">
+                <div id="vip-main-progress" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <div class="vip-perks-strip">
+                <div>Daily Multiplier: <strong id="vip-mult-val">1.0x</strong></div>
+                <div>Reload Bonus: <strong id="vip-reload-val">+0 PP</strong></div>
+                <div>Current Streak: <strong id="vip-streak-val">0 Days</strong></div>
+              </div>
+            </div>
+
+            <div id="vip-tiers-grid" class="cards-grid three-col"></div>
+          </section>
+
+          <!-- VIEW: LEDGER -->
+          <section id="view-ledger" class="view">
+            <div class="section-head wrap">
+              <div>
+                <span class="eyebrow">AUDIT TRAIL</span>
+                <h2>Point Ledger</h2>
+                <p class="muted">Every credit, vault transfer, promo, and future game round is recorded here.</p>
+              </div>
+              <div class="ledger-controls">
+                <input id="ledger-search" type="search" placeholder="Search description or game..." />
+                <select id="ledger-filter">
+                  <option value="all">All Categories</option>
+                  <option value="bonus">Bonuses &amp; Daily</option>
+                  <option value="vault">Vault Transfers</option>
+                  <option value="promo">Promo Codes</option>
+                  <option value="cashier">Cashier Grants</option>
+                  <option value="social">Friends &amp; Donations</option>
+                  <option value="game">Games</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="glass-card table-card">
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th>Type</th>
+                      <th>Description</th>
+                      <th class="num">Delta</th>
+                      <th class="num">Balance After</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: LEADERBOARD -->
+          <section id="view-leaderboard" class="view">
+            <div class="section-head wrap">
+              <div>
+                <span class="eyebrow">GLOBAL HIGH-ROLLER RANKINGS</span>
+                <h2>Leaderboard</h2>
+                <p class="muted">All registered players ranked by total Net Worth (Active Chips + Vault) with their VIP Lounge Tier.</p>
+              </div>
+              <div class="ledger-controls">
+                <input id="lb-search" type="search" placeholder="Search player..." />
+                <button id="lb-refresh-btn" class="btn btn-outline" type="button">Refresh</button>
+              </div>
+            </div>
+
+            <div id="lb-podium" class="cards-grid three-col"></div>
+
+            <div class="glass-card table-card">
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <thead>
+                    <tr>
+                      <th>Rank</th>
+                      <th>Player</th>
+                      <th>VIP Tier</th>
+                      <th class="num">Net Worth</th>
+                      <th class="num">Active Chips</th>
+                      <th class="num">XP</th>
+                      <th class="num">Social</th>
+                    </tr>
+                  </thead>
+                  <tbody id="lb-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW: FRIENDS & DONATIONS -->
+          <section id="view-friends" class="view">
+            <div class="section-head wrap">
+              <div>
+                <span class="eyebrow">SOCIAL LOUNGE · CHIP DONATIONS</span>
+                <h2>Friends &amp; Gifting</h2>
+                <p class="muted">Accept friend requests, inspect your friends’ VIP Tiers, and donate Paradise Points anytime.</p>
+              </div>
+              <button class="btn btn-outline" data-goto="leaderboard" type="button">Find Players on Leaderboard</button>
+            </div>
+
+            <div id="friends-incoming-wrap" class="glass-card hidden">
+              <div class="card-kicker">INCOMING FRIEND REQUESTS</div>
+              <div id="friends-incoming-list" class="social-list"></div>
+            </div>
+
+            <div id="friends-outgoing-wrap" class="glass-card hidden">
+              <div class="card-kicker">SENT REQUESTS (PENDING)</div>
+              <div id="friends-outgoing-list" class="social-list"></div>
+            </div>
+
+            <div class="section-head">
+              <h3>Your Friends</h3>
+            </div>
+            <div id="friends-grid" class="cards-grid three-col"></div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Game Preview Modal -->
+    <div id="game-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="gm-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <span id="gm-status" class="status-badge coming-soon">COMING SOON</span>
+            <h3 id="gm-title">Game Title</h3>
+          </div>
+          <button id="gm-close" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+        </div>
+        <p id="gm-tagline" class="muted"></p>
+        <div class="modal-specs">
+          <div><span>Category</span><strong id="gm-category">—</strong></div>
+          <div><span>Bet Limits</span><strong id="gm-limits" class="tabular">—</strong></div>
+          <div><span>Planned RTP</span><strong id="gm-rtp" class="tabular">—</strong></div>
+          <div><span>Volatility</span><strong id="gm-volatility">—</strong></div>
+        </div>
+        <div class="modal-hook-box">
+          <div class="hook-label">RESERVED MODULE HOOK</div>
+          <code id="gm-module">/games/.../index.js</code>
+          <p class="muted">Playable mechanics are intentionally omitted for now. Join the waitlist to mark priority for this suite.</p>
+        </div>
+        <div class="modal-actions">
+          <button id="gm-waitlist-btn" class="btn btn-gold" type="button">Notify Me When Live</button>
+          <button id="gm-close-secondary" class="btn btn-outline" type="button">Back to Lounge</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Profile Modal -->
+    <div id="profile-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pm-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow" id="pm-storage-badge">PLAYER ACCOUNT</span>
+            <h3 id="pm-title">Account &amp; Profile</h3>
+          </div>
+          <button id="pm-close" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+        </div>
+
+        <form id="rename-profile-form" class="field-group">
+          <label for="pm-display-name">Display Name</label>
+          <div class="inline-form">
+            <input id="pm-display-name" type="text" maxlength="32" required />
+            <button class="btn btn-gold" type="submit">Save Name</button>
+          </div>
+        </form>
+
+        <div class="sub-panel">
+          <div>
+            <strong id="pm-auth-status">Demo Guest Session</strong>
+            <p class="muted" id="pm-auth-sub">Sign in or create an account to save progress across devices and appear on the Leaderboard.</p>
+          </div>
+          <div class="btn-row">
+            <button id="pm-open-auth-btn" class="btn btn-outline" type="button">Sign In / Register</button>
+            <button id="pm-logout-btn" class="btn btn-ghost hidden" type="button">Sign Out</button>
+          </div>
+        </div>
+
+        <hr class="divider" />
+        <div class="modal-actions space-between">
+          <span class="muted">Reset active profile back to 10,000 PP</span>
+          <button id="pm-reset-btn" class="btn btn-danger" type="button">Reset Bankroll</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Auth Modal (Create Account / Sign In) -->
+    <div id="auth-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="am-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">VEGAS PARADISE CLOUD ACCOUNT</span>
+            <h3 id="am-title">Sign In to Play</h3>
+          </div>
+          <button id="am-close" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+        </div>
+
+        <div class="filter-pills">
+          <button id="auth-tab-login" class="pill active" type="button">Sign In</button>
+          <button id="auth-tab-signup" class="pill" type="button">Create Account (+10,000 PP)</button>
+        </div>
+
+        <form id="auth-login-form" class="field-group">
+          <label for="auth-login-id">Email or Username</label>
+          <input id="auth-login-id" type="text" placeholder="you@example.com or @username" required />
+          <label for="auth-login-pass">Password</label>
+          <input id="auth-login-pass" type="password" placeholder="••••••••" required />
+          <button class="btn btn-gold full-width" type="submit">Enter Vegas Paradise</button>
+        </form>
+
+        <form id="auth-signup-form" class="field-group hidden">
+          <label for="auth-su-user">Username (unique)</label>
+          <input id="auth-su-user" type="text" placeholder="e.g. vegasking" minlength="3" maxlength="24" pattern="[a-zA-Z0-9_-]+" required />
+          <label for="auth-su-name">Display Name</label>
+          <input id="auth-su-name" type="text" placeholder="e.g. Vegas King" maxlength="32" required />
+          <label for="auth-su-email">Email Address</label>
+          <input id="auth-su-email" type="email" placeholder="you@example.com" required />
+          <label for="auth-su-pass">Password (min 6 characters)</label>
+          <input id="auth-su-pass" type="password" placeholder="••••••••" minlength="6" required />
+          <button class="btn btn-gold full-width" type="submit">Create Free Account (+10,000 PP)</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Donate Points Modal -->
+    <div id="donate-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dm-title">
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <span class="eyebrow">FRIEND CHIP GIFT</span>
+            <h3 id="dm-title">Donate Paradise Points</h3>
+          </div>
+          <button id="dm-close" class="icon-btn" type="button" aria-label="Close modal">✕</button>
+        </div>
+        <div id="dm-recipient-card" class="social-recipient-bar"></div>
+        <form id="donate-form" class="field-group">
+          <label for="dm-amount">Amount to Donate (PP)</label>
+          <input id="dm-amount" type="number" min="1" step="100" value="500" required />
+          <div class="quick-chips">
+            <button class="chip-btn" data-donate-amt="100" type="button">100 PP</button>
+            <button class="chip-btn" data-donate-amt="500" type="button">500 PP</button>
+            <button class="chip-btn" data-donate-amt="1000" type="button">1,000 PP</button>
+            <button class="chip-btn" data-donate-amt="5000" type="button">5,000 PP</button>
+          </div>
+          <div class="modal-actions">
+            <button id="dm-cancel" class="btn btn-ghost" type="button">Cancel</button>
+            <button class="btn btn-gold" type="submit">Send Gift</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Toast Region -->
+    <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
