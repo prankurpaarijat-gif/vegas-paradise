@@ -397,12 +397,8 @@ export function createHandler({
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
         requirePlayable('velvet-slots', bet);
-        await store.placeWager({ gameId: 'velvet-slots', amount: bet }, userId);
         const result = slotsEngine.spin(bet);
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'velvet-slots', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound({ gameId: 'velvet-slots', wager: bet, payout: result.payout }, userId);
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -446,12 +442,11 @@ export function createHandler({
         const body = await readJsonBody(req);
         const game = requirePlayable('emerald-roulette');
         const { bets, totalAmount } = rouletteEngine.validateBets(body.bets, game.minBet, game.maxBet);
-        await store.placeWager({ gameId: 'emerald-roulette', amount: totalAmount }, userId);
         const result = rouletteEngine.spin(bets);
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'emerald-roulette', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound(
+          { gameId: 'emerald-roulette', wager: totalAmount, payout: result.payout },
+          userId
+        );
         return sendJson(res, 200, { ok: true, ...result, totalStake: totalAmount, snapshot: final.snapshot });
       }
 
@@ -516,12 +511,11 @@ export function createHandler({
             ? { [String(body.side).toLowerCase()]: Number(body.bet) }
             : null;
         const { bets, totalStake } = baccaratEngine.validateBets(rawBets, game.minBet, game.maxBet);
-        await store.placeWager({ gameId: 'golden-baccarat', amount: totalStake }, userId);
         const result = baccaratEngine.deal({ bets });
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'golden-baccarat', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound(
+          { gameId: 'golden-baccarat', wager: totalStake, payout: result.payout },
+          userId
+        );
         return sendJson(res, 200, {
           ok: true,
           ...result,
@@ -535,12 +529,11 @@ export function createHandler({
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
         requirePlayable('fortune-wheel', bet);
-        await store.placeWager({ gameId: 'fortune-wheel', amount: bet }, userId);
         const result = fortuneEngine.spin({ bet, mode: String(body.mode || 'classic') });
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'fortune-wheel', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound(
+          { gameId: 'fortune-wheel', wager: bet, payout: result.payout },
+          userId
+        );
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -570,13 +563,12 @@ export function createHandler({
           const saved = await store.loadRound(crapsKey, userId);
           if (saved) crapsEngine.tables.set(userId, saved);
         }
-        await store.placeWager({ gameId: 'vegas-craps', amount: totalStake }, userId);
         const result = crapsEngine.roll({ profileId: userId, bets: rawBets });
+        const final = await store.playRound(
+          { gameId: 'vegas-craps', wager: totalStake, payout: result.payout },
+          userId
+        );
         await store.saveRound(crapsKey, userId, 'vegas-craps', crapsEngine.getTable(userId));
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'vegas-craps', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -663,12 +655,11 @@ export function createHandler({
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
         requirePlayable('neon-plinko', bet);
-        await store.placeWager({ gameId: 'neon-plinko', amount: bet }, userId);
         const result = plinkoEngine.drop({ bet, risk: String(body.risk || 'medium') });
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'neon-plinko', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound(
+          { gameId: 'neon-plinko', wager: bet, payout: result.payout },
+          userId
+        );
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 
@@ -676,12 +667,11 @@ export function createHandler({
         const body = await readJsonBody(req);
         const bet = Number(body.bet);
         requirePlayable('diamond-keno', bet);
-        await store.placeWager({ gameId: 'diamond-keno', amount: bet }, userId);
         const result = kenoEngine.draw({ bet, picks: body.picks });
-        const final =
-          result.payout > 0
-            ? await store.settlePayout({ gameId: 'diamond-keno', amount: result.payout }, userId)
-            : { snapshot: await store.getSnapshot(userId) };
+        const final = await store.playRound(
+          { gameId: 'diamond-keno', wager: bet, payout: result.payout },
+          userId
+        );
         return sendJson(res, 200, { ok: true, ...result, snapshot: final.snapshot });
       }
 

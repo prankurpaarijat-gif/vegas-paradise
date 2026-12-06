@@ -180,12 +180,13 @@ export function mount(container, host, game) {
     }, 70);
 
     try {
-      const res = await host.request('/api/play/vegas-craps/roll', {
-        method: 'POST',
-        body: { bets: roundBets },
-      });
-
-      await new Promise((r) => setTimeout(r, 480));
+      const [res] = await Promise.all([
+        host.request('/api/play/vegas-craps/roll', {
+          method: 'POST',
+          body: { bets: roundBets },
+        }),
+        new Promise((r) => setTimeout(r, 320)),
+      ]);
       clearInterval(rollTimer);
       rollTimer = null;
       die1.classList.remove('rolling');

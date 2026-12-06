@@ -77,7 +77,7 @@ export function mount(container, host, game) {
 
   function stopLoops() {
     if (rafId) cancelAnimationFrame(rafId);
-    if (pollTimer) clearInterval(pollTimer);
+    if (pollTimer) clearTimeout(pollTimer);
     rafId = null;
     pollTimer = null;
   }
@@ -218,6 +218,10 @@ export function mount(container, host, game) {
       );
       if (res.round.status !== 'flying') {
         finishRound(res.round);
+        return;
+      }
+      if (activeRound) {
+        pollTimer = setTimeout(pollServerStatus, 650);
       }
     } catch {
       stopLoops();
@@ -249,7 +253,7 @@ export function mount(container, host, game) {
         ? `Flying (Auto cashout @ ${autoVal.toFixed(2)}x)...`
         : 'Flying... Hit Cash Out before crash!';
       animateMultiplier();
-      pollTimer = setInterval(pollServerStatus, 260);
+      pollTimer = setTimeout(pollServerStatus, 650);
     } catch (err) {
       launchBtn.disabled = false;
       betCtrl.setDisabled(false);

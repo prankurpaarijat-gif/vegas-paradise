@@ -168,20 +168,41 @@ export function mount(container, host, game) {
     ctx.restore();
   }
 
+  function startPreSpinLoop() {
+    if (rafId) cancelAnimationFrame(rafId);
+    const segs = getSegments();
+    const slice = (Math.PI * 2) / segs.length;
+    let lastPeg = Math.floor(wheelAngle / slice);
+    function loop() {
+      wheelAngle += 0.14;
+      const peg = Math.floor(wheelAngle / slice);
+      if (peg !== lastPeg) {
+        lastPeg = peg;
+        flapperKick = -0.32;
+        host.sound?.playRouletteTick(0.85);
+      } else {
+        flapperKick *= 0.84;
+      }
+      drawWheel();
+      rafId = requestAnimationFrame(loop);
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
   function animateToSegment(targetIdx) {
+    if (rafId) cancelAnimationFrame(rafId);
     return new Promise((resolve) => {
       const segs = getSegments();
       const slice = (Math.PI * 2) / segs.length;
       const twoPi = Math.PI * 2;
-      // Target wheelAngle mod 2PI such that -targetIdx * slice places targetIdx at -PI/2
       const desiredMod = ((-targetIdx * slice) % twoPi + twoPi) % twoPi;
       const currentMod = ((wheelAngle % twoPi) + twoPi) % twoPi;
       let delta = desiredMod - currentMod;
       if (delta <= 0) delta += twoPi;
       const jitter = (Math.random() - 0.5) * slice * 0.45;
-      const totalDelta = delta + twoPi * 5 + jitter;
+      const totalDelta = delta + twoPi * 3 + jitter;
       const startAngle = wheelAngle;
-      const duration = 3600;
+      const duration = 2100;
       const t0 = performance.now();
       let lastPegStep = Math.floor(startAngle / slice);
 
@@ -239,6 +260,7 @@ export function mount(container, host, game) {
     statusPill.textContent = 'Wheel spinning...';
     banner.className = 'game-result-banner muted';
     banner.textContent = 'Good luck! Watching the flapper...';
+    startPreSpinLoop();
 
     try {
       const res = await host.request('/api/play/fortune-wheel/spin', {
@@ -262,6 +284,10 @@ export function mount(container, host, game) {
         banner.textContent = 'Landed on 0x segment. Spin again!';
       }
     } catch (err) {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = null;
+      flapperKick = 0;
+      drawWheel();
       centerTag.textContent = 'SPIN';
       statusPill.textContent = 'Error';
       host.toast(err.message, true);

@@ -476,6 +476,14 @@ export class PointsEngine {
     return { transaction: tx, snapshot: this.getSnapshot(profileId) };
   }
 
+  playRound({ gameId, wager, payout = 0, roundId = null }, profileId = this.state.activeProfileId) {
+    const res = this.placeWager({ gameId, amount: wager, roundId }, profileId);
+    if (payout > 0) {
+      return this.settlePayout({ gameId, amount: payout, roundId }, profileId);
+    }
+    return res;
+  }
+
   resetActiveProfile(profileId = this.state.activeProfileId) {
     const existing = this._getProfile(profileId);
     this.state.profiles[profileId] = createDefaultProfile(profileId, existing.displayName, {

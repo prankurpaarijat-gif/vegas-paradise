@@ -149,8 +149,13 @@ function switchView(viewId, updateHash = true) {
   if (updateHash && window.location.hash !== `#${target}`) {
     history.replaceState(null, '', `#${target}`);
   }
-  if (target === 'leaderboard') refreshLeaderboard();
-  if (target === 'friends') refreshFriends();
+  if (target === 'lobby') renderLobby();
+  else if (target === 'games') renderGamesView();
+  else if (target === 'cashier') renderCashier();
+  else if (target === 'vip') renderVip();
+  else if (target === 'ledger') renderLedger();
+  else if (target === 'leaderboard') refreshLeaderboard();
+  else if (target === 'friends') refreshFriends();
 }
 
 function animateHeaderBalance(target) {
@@ -284,8 +289,14 @@ function leaveGameStage() {
 }
 
 function renderGameGrid(container, gamesList) {
+  const waitlistedList = state.snapshot?.profile?.waitlistedGames || [];
+  const renderKey = gamesList.map((g) => `${g.id}:${g.status}`).join('|') + '::' + waitlistedList.join(',');
+  if (container.dataset.renderKey === renderKey) {
+    return;
+  }
+  container.dataset.renderKey = renderKey;
   container.textContent = '';
-  const waitlisted = new Set(state.snapshot?.profile?.waitlistedGames || []);
+  const waitlisted = new Set(waitlistedList);
 
   for (const game of gamesList) {
     const isLive = game.status === 'active' || game.status === 'beta';
@@ -844,11 +855,11 @@ function renderProfileModal() {
 
 function renderAll() {
   renderHeaderAndSidebar();
-  renderLobby();
-  renderGamesView();
-  renderCashier();
-  renderVip();
-  renderLedger();
+  if (state.activeView === 'lobby') renderLobby();
+  else if (state.activeView === 'games') renderGamesView();
+  else if (state.activeView === 'cashier') renderCashier();
+  else if (state.activeView === 'vip') renderVip();
+  else if (state.activeView === 'ledger') renderLedger();
   renderProfileModal();
   if (state.selectedGame) {
     const fresh = state.games.find((g) => g.id === state.selectedGame.id);

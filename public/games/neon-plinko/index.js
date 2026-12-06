@@ -112,7 +112,7 @@ export function mount(container, host, game) {
     for (let i = activeBalls.length - 1; i >= 0; i--) {
       const ball = activeBalls[i];
       const elapsed = now - ball.t0;
-      const stepDur = 115;
+      const stepDur = 75;
       const totalDur = 13 * stepDur;
 
       if (elapsed >= totalDur) {

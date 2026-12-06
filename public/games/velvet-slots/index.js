@@ -212,14 +212,14 @@ export function mount(container, host, game) {
 
   function animateReels(res) {
     return new Promise((resolve) => {
-      const baseMs = turbo ? 260 : 520;
-      const staggerMs = turbo ? 120 : 230;
+      const baseMs = turbo ? 140 : 280;
+      const staggerMs = turbo ? 70 : 140;
       const t0 = performance.now();
       let lastTickAt = t0;
 
       for (let c = 0; c < 5; c++) {
         const finalSyms = res.grid[c].map((cell) => SYMBOL_DEFS.find((s) => s.id === cell.id) || SYMBOL_DEFS[0]);
-        const extraAnticipation = res.anticipation && c >= 2 && !turbo ? 380 * (c - 1) : 0;
+        const extraAnticipation = res.anticipation && c >= 2 && !turbo ? 240 * (c - 1) : 0;
         const duration = baseMs + c * staggerMs + extraAnticipation;
         const fillerCount = Math.max(8, Math.round(duration / 42));
         populateSpinStrip(reels[c], finalSyms, fillerCount);
@@ -311,6 +311,7 @@ export function mount(container, host, game) {
     payoutPill.textContent = 'Spinning...';
     winLog.className = 'game-result-banner muted';
     winLog.textContent = 'Reels rolling...';
+    reels.forEach((r) => r.win.classList.add('spinning'));
 
     try {
       const res = await host.request('/api/play/velvet-slots/spin', {

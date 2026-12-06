@@ -316,26 +316,44 @@ export function mount(container, host, game) {
     }
   }
 
+  function startPreSpinLoop() {
+    if (rafId) cancelAnimationFrame(rafId);
+    ballVisible = true;
+    ballRadius = 124;
+    highlightedPocket = null;
+    let lastTick = performance.now();
+    function loop(now) {
+      wheelAngle += 0.095;
+      ballAngle -= 0.16;
+      if (now - lastTick > 95) {
+        lastTick = now;
+        host.sound?.playRouletteTick(0.8);
+      }
+      drawWheel();
+      rafId = requestAnimationFrame(loop);
+    }
+    rafId = requestAnimationFrame(loop);
+  }
+
   function animateWheelSpin(targetPocket) {
+    if (rafId) cancelAnimationFrame(rafId);
     return new Promise((resolve) => {
       const idx = WHEEL_ORDER.indexOf(targetPocket);
       const slice = (Math.PI * 2) / 37;
       const startWheel = wheelAngle;
-      const wheelDelta = Math.PI * 4 + (Math.random() * 0.6 + 0.3);
+      const wheelDelta = Math.PI * 3 + (Math.random() * 0.5 + 0.25);
       const endWheel = startWheel + wheelDelta;
 
-      // Pocket center angle at end of spin: endWheel + idx * slice
       const finalPocketAngle = endWheel + idx * slice;
       const startBall = ballAngle;
-      // Counter-rotate several full turns to land cleanly on finalPocketAngle
       const twoPi = Math.PI * 2;
       const normalizedTarget = ((finalPocketAngle % twoPi) + twoPi) % twoPi;
       const normalizedStart = ((startBall % twoPi) + twoPi) % twoPi;
       let diff = normalizedTarget - normalizedStart;
       if (diff > 0) diff -= twoPi;
-      const endBall = startBall + diff - twoPi * 6;
+      const endBall = startBall + diff - twoPi * 4;
 
-      const duration = 3400;
+      const duration = 2100;
       const t0 = performance.now();
       let lastTickStep = -1;
       ballVisible = true;
@@ -343,12 +361,10 @@ export function mount(container, host, game) {
 
       function step(now) {
         const p = Math.min(1, (now - t0) / duration);
-        // Quartic ease-out for wheel & ball
         const ease = 1 - Math.pow(1 - p, 4);
         wheelAngle = startWheel + wheelDelta * ease;
         ballAngle = startBall + (endBall - startBall) * ease;
 
-        // Ball drops from outer track (124px) into pocket ring (83px) between 55% and 88%
         if (p < 0.55) {
           ballRadius = 124;
         } else if (p < 0.88) {
@@ -405,10 +421,11 @@ export function mount(container, host, game) {
     spinning = true;
     lastSlip = betSlip.map((b) => ({ ...b }));
     renderSlip();
-    wheelResultPill.textContent = 'No more bets — spinning!';
+    wheelResultPill.textContent = 'Spinning wheel...';
     centerReadout.textContent = '•••';
     centerReadout.className = 'roulette-center-badge';
     numButtons.forEach((c) => c.classList.remove('hit'));
+    startPreSpinLoop();
 
     try {
       const res = await host.request('/api/play/emerald-roulette/spin', {
@@ -437,6 +454,10 @@ export function mount(container, host, game) {
         slipSummary.textContent = `Pocket ${res.pocket} ${colorTag}. No winning bets this spin.`;
       }
     } catch (err) {
+      if (rafId) cancelAnimationFrame(rafId);
+      rafId = null;
+      ballVisible = false;
+      drawWheel();
       wheelResultPill.textContent = 'Spin blocked';
       host.toast(err.message, true);
     } finally {

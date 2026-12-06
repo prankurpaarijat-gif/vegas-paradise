@@ -19,6 +19,7 @@ export class SupabaseStore {
     this.url = String(url || '').replace(/\/+$/, '');
     this.anonKey = anonKey;
     this.serviceRoleKey = serviceRoleKey;
+    this.tokenCache = new Map();
     if (!this.url || !this.anonKey || !this.serviceRoleKey) {
       throw new Error('SupabaseStore requires SUPABASE_URL, SUPABASE_ANON_KEY, and SUPABASE_SERVICE_ROLE_KEY');
     }
@@ -68,10 +69,21 @@ export class SupabaseStore {
 
   async verifyToken(token) {
     if (!token) return null;
+    const now = Date.now();
+    const cached = this.tokenCache.get(token);
+    if (cached && cached.expMs > now) {
+      return cached.uid;
+    }
     try {
       const user = await this._authFetch('/user', { token });
-      return user?.id || null;
+      const uid = user?.id || null;
+      if (uid) {
+        if (this.tokenCache.size > 500) this.tokenCache.clear();
+        this.tokenCache.set(token, { uid, expMs: now + 5 * 60 * 1000 });
+      }
+      return uid;
     } catch {
+      this.tokenCache.delete(token);
       return null;
     }
   }
@@ -266,10 +278,14 @@ export class SupabaseStore {
   }
 
   async getSnapshot(userId, nowMs = Date.now()) {
-    const p = await this._getProfileRow(userId);
-    const ledgerRows = await this._rest(
-      `/vp_ledger?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=120`
-    );
+    const [p, ledgerRows] = await Promise.all([
+      this._getProfileRow(userId),
+      this._rest(`/vp_ledger?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`),
+    ]);
+    return this._buildSnapshot(p, ledgerRows, nowMs);
+  }
+
+  _buildSnapshot(p, ledgerRows, nowMs = Date.now()) {
 
     const xp = Number(p.xp || 0);
     const balance = Number(p.balance || 0);
@@ -517,58 +533,65 @@ export class SupabaseStore {
     return { gameId, waitlisted, snapshot: await this.getSnapshot(userId) };
   }
 
+  async playRound({ gameId, wager, payout = 0, roundId = null }, userId) {
+    if (!Number.isInteger(wager) || wager <= 0) {
+      throw new PointError('INVALID_AMOUNT', 'wager amount must be a positive integer');
+    }
+    if (!Number.isInteger(payout) || payout < 0) {
+      throw new PointError('INVALID_AMOUNT', 'payout amount must be a non-negative integer');
+    }
+    const res = await this._rest('/rpc/vp_play_round', {
+      method: 'POST',
+      body: {
+        p_user_id: userId,
+        p_game_id: gameId,
+        p_wager: wager,
+        p_payout: payout,
+        p_round_id: roundId,
+      },
+    });
+    return {
+      snapshot: this._buildSnapshot(res.profile, res.ledger || []),
+    };
+  }
+
   async placeWager({ gameId, amount, roundId = null }, userId) {
-    if (!Number.isInteger(amount) || amount <= 0) throw new PointError('INVALID_AMOUNT', 'wager amount must be a positive integer');
-    const p = await this._getProfileRow(userId);
-    if (Number(p.balance) < amount) throw new PointError('INSUFFICIENT_FUNDS', 'Insufficient active balance for wager');
-    const nextBalance = Number(p.balance) - amount;
-    const xpGain = Math.max(1, Math.floor(amount * 0.25));
-    await this._patchProfile(userId, {
-      balance: nextBalance,
-      total_wagered: Number(p.total_wagered) + amount,
-      games_played: Number(p.games_played || 0) + 1,
-      xp: Number(p.xp) + xpGain,
-    });
-    const tx = await this._insertLedger(userId, {
-      type: 'GAME_WAGER',
-      category: 'game',
-      amount: -amount,
-      balanceAfter: nextBalance,
-      vaultAfter: Number(p.vault_balance),
-      gameId,
-      description: `Wager in ${gameId}${roundId ? ` (#${roundId})` : ''}`,
-    });
-    return { transaction: tx, snapshot: await this.getSnapshot(userId) };
+    return this.playRound({ gameId, wager: amount, payout: 0, roundId }, userId);
   }
 
   async settlePayout({ gameId, amount, roundId = null }, userId) {
     if (!Number.isInteger(amount) || amount <= 0) throw new PointError('INVALID_AMOUNT', 'payout amount must be a positive integer');
     const p = await this._getProfileRow(userId);
     const nextBalance = Number(p.balance) + amount;
-    await this._patchProfile(userId, {
-      balance: nextBalance,
-      total_earned: Number(p.total_earned) + amount,
-      total_won_from_games: Number(p.total_won_from_games || 0) + amount,
-      biggest_win: Math.max(Number(p.biggest_win || 0), amount),
-    });
-    const tx = await this._insertLedger(userId, {
-      type: 'GAME_PAYOUT',
-      category: 'game',
-      amount,
-      balanceAfter: nextBalance,
-      vaultAfter: Number(p.vault_balance),
-      gameId,
-      description: `Payout from ${gameId}${roundId ? ` (#${roundId})` : ''}`,
-    });
-    return { transaction: tx, snapshot: await this.getSnapshot(userId) };
+    const [updatedProfile, tx] = await Promise.all([
+      this._patchProfile(userId, {
+        balance: nextBalance,
+        total_earned: Number(p.total_earned) + amount,
+        total_won_from_games: Number(p.total_won_from_games || 0) + amount,
+        biggest_win: Math.max(Number(p.biggest_win || 0), amount),
+      }),
+      this._insertLedger(userId, {
+        type: 'GAME_PAYOUT',
+        category: 'game',
+        amount,
+        balanceAfter: nextBalance,
+        vaultAfter: Number(p.vault_balance),
+        gameId,
+        description: `Payout from ${gameId}${roundId ? ` (#${roundId})` : ''}`,
+      }),
+    ]);
+    const ledgerRows = await this._rest(`/vp_ledger?user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc&limit=60`);
+    return { transaction: tx, snapshot: this._buildSnapshot(updatedProfile, ledgerRows) };
   }
 
   async getLeaderboard(viewerUserId, searchQuery = '') {
     const q = String(searchQuery || '').trim().toLowerCase();
-    const profiles = await this._rest('/vp_profiles?select=*');
-    const rels = await this._rest(
-      `/vp_friendships?or=(from_user_id.eq.${encodeURIComponent(viewerUserId)},to_user_id.eq.${encodeURIComponent(viewerUserId)})`
-    );
+    const [profiles, rels] = await Promise.all([
+      this._rest('/vp_profiles?select=*'),
+      this._rest(
+        `/vp_friendships?or=(from_user_id.eq.${encodeURIComponent(viewerUserId)},to_user_id.eq.${encodeURIComponent(viewerUserId)})`
+      ),
+    ]);
 
     const relMap = new Map();
     for (const r of rels || []) {

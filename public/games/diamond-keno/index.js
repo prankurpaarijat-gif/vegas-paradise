@@ -145,7 +145,7 @@ export function mount(container, host, game) {
               banner.textContent = `Matched ${res.hits.length}/${res.picks.length}. Draw again!`;
             }
           }
-        }, idx * 140);
+        }, idx * 80);
         timers.push(t);
       });
     } catch (err) {

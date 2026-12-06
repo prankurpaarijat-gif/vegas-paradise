@@ -279,7 +279,7 @@ export function mount(container, host, game) {
             bSum = (bSum + baccaratCardVal(step.card.rank)) % 10;
             bScore.textContent = String(bSum);
           }
-        }, idx * 420);
+        }, idx * 260);
       });
 
       schedule(() => {
@@ -315,7 +315,7 @@ export function mount(container, host, game) {
         bets = {};
         dealing = false;
         renderBets();
-      }, steps.length * 420 + 240);
+      }, steps.length * 260 + 180);
     } catch (err) {
       dealing = false;
       renderBets();
