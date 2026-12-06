@@ -3661,3 +3661,90 @@ body[data-device='phone'] .spectate-slot-cell {
   height: 46px;
   font-size: 1.25rem;
 }
+
+.mp-bacc-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.bacc-speed-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bacc-speed-pills .pill-btn {
+  padding: 5px 10px;
+  font-size: 0.72rem;
+}
+
+.bj-result-strip {
+  margin: 4px 0;
+  min-height: 26px;
+  text-align: center;
+}
+
+.playing-card.peel-card-back {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  border: 2px dashed rgba(245, 197, 66, 0.75);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.playing-card.peel-card-back.my-peel-turn {
+  border-color: #f5c542;
+  box-shadow: 0 0 22px rgba(245, 197, 66, 0.8), 0 6px 16px rgba(0, 0, 0, 0.55);
+  animation: peelPulse 1.1s ease-in-out infinite;
+}
+
+.playing-card.peel-card-back:not(.my-peel-turn) {
+  cursor: not-allowed;
+  opacity: 0.82;
+}
+
+.peel-tap-tag {
+  display: inline-block;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(8, 12, 22, 0.88);
+  border: 1px solid rgba(245, 197, 66, 0.75);
+  color: #f5c542;
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.playing-card.third .peel-tap-tag {
+  transform: rotate(-90deg);
+}
+
+.playing-card.third.peel-flip-reveal {
+  animation: peelFlip 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes peelPulse {
+  0%, 100% {
+    box-shadow: 0 0 14px rgba(245, 197, 66, 0.55), 0 6px 16px rgba(0, 0, 0, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 26px rgba(245, 197, 66, 0.95), 0 6px 16px rgba(0, 0, 0, 0.55);
+  }
+}
+
+@keyframes peelFlip {
+  0% {
+    opacity: 0.35;
+    transform: rotate(90deg) rotateX(85deg) scale(0.9);
+  }
+  100% {
+    opacity: 1;
+    transform: rotate(90deg) rotateX(0deg) scale(1);
+  }
+}

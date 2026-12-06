@@ -8,6 +8,8 @@ export function createInitialRoomState(gameId) {
       phase: 'betting',
       roundNumber: 1,
       cardsLeft: 416,
+      dealSpeed: 'normal',
+      nextRevealTurn: 'host',
       road: [],
       hostSeat: { bets: {}, lastBets: null, ready: false },
       guestSeat: { bets: {}, lastBets: null, ready: false },
@@ -93,6 +95,33 @@ export function sanitizeRoomForViewer(room, viewerUserId) {
     };
   }
 
+  if (room.gameId === 'golden-baccarat' && rawState.lastDeal) {
+    const deal = rawState.lastDeal;
+    const rs = deal.revealState;
+    if (rs && !rs.done) {
+      const pCards = [...(deal.playerCards || [])];
+      const bCards = [...(deal.bankerCards || [])];
+      if (rs.playerThirdNeeded && !rs.playerThirdRevealed && pCards[2]) {
+        pCards[2] = { hidden: true };
+      }
+      if (rs.bankerThirdNeeded && !rs.bankerThirdRevealed && bCards[2]) {
+        bCards[2] = { hidden: true };
+      }
+      return {
+        ...room,
+        viewerSeat,
+        state: {
+          ...rawState,
+          lastDeal: {
+            ...deal,
+            playerCards: pCards,
+            bankerCards: bCards,
+          },
+        },
+      };
+    }
+  }
+
   return {
     ...room,
     viewerSeat,
@@ -130,6 +159,55 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
     state.phase = 'betting';
     state.hostSeat.ready = false;
     state.guestSeat.ready = false;
+    const saved = await store.saveMultiplayerState(room.id, state);
+    return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
+  }
+
+  if (actionType === 'set_speed') {
+    const speed = String(body.speed || 'normal');
+    if (!['slow', 'normal', 'fast'].includes(speed)) {
+      throw new PointError('INVALID_SPEED', 'Speed must be slow, normal, or fast');
+    }
+    state.dealSpeed = speed;
+    const saved = await store.saveMultiplayerState(room.id, state);
+    return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
+  }
+
+  if (actionType === 'reveal_third') {
+    const myRole = room.host.id === userId ? 'host' : 'guest';
+    const rs = state.lastDeal?.revealState;
+    if (!rs || rs.done) {
+      return { room: sanitizeRoomForViewer(room, userId), snapshot: null };
+    }
+    if (rs.turn !== myRole) {
+      throw new PointError('NOT_YOUR_TURN', 'It is your partner’s turn to peel this card', 409);
+    }
+    const which = String(body.which || '');
+    if (which === 'player') {
+      if (!rs.playerThirdNeeded || rs.playerThirdRevealed) {
+        throw new PointError('INVALID_ACTION', 'Player 3rd card is already revealed or not dealt');
+      }
+      rs.playerThirdRevealed = true;
+    } else if (which === 'banker') {
+      if (!rs.bankerThirdNeeded || rs.bankerThirdRevealed) {
+        throw new PointError('INVALID_ACTION', 'Banker 3rd card is already revealed or not dealt');
+      }
+      rs.bankerThirdRevealed = true;
+    } else {
+      throw new PointError('INVALID_ACTION', 'Specify player or banker card to reveal');
+    }
+
+    const done =
+      (!rs.playerThirdNeeded || rs.playerThirdRevealed) &&
+      (!rs.bankerThirdNeeded || rs.bankerThirdRevealed);
+    const nextRole = myRole === 'host' ? 'guest' : 'host';
+    rs.done = done;
+    rs.turn = done ? null : nextRole;
+    state.nextRevealTurn = nextRole;
+    if (done && state.lastDeal?.outcome) {
+      state.road = [...(state.road || []), state.lastDeal.outcome].slice(-28);
+    }
+
     const saved = await store.saveMultiplayerState(room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
@@ -186,10 +264,15 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
 
       const hostFinal = hostPlay.tierBuffApplied ? hostPlay.effectivePayout : hostBasePayout;
       const guestFinal = guestPlay.tierBuffApplied ? guestPlay.effectivePayout : guestBasePayout;
+      const hasP3 = deal.playerCards.length >= 3;
+      const hasB3 = deal.bankerCards.length >= 3;
+      const initialTurn = state.nextRevealTurn || 'host';
 
       state.phase = 'result';
       state.cardsLeft = deal.cardsLeft;
-      state.road = [...(state.road || []), deal.outcome].slice(-28);
+      if (!(hasP3 || hasB3)) {
+        state.road = [...(state.road || []), deal.outcome].slice(-28);
+      }
       state.lastDeal = {
         roundNumber: state.roundNumber,
         outcome: deal.outcome,
@@ -201,6 +284,14 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
         playerTotal: deal.playerTotal,
         bankerTotal: deal.bankerTotal,
         cardsLeft: deal.cardsLeft,
+        revealState: {
+          playerThirdNeeded: hasP3,
+          bankerThirdNeeded: hasB3,
+          playerThirdRevealed: false,
+          bankerThirdRevealed: false,
+          turn: hasP3 || hasB3 ? initialTurn : null,
+          done: !(hasP3 || hasB3),
+        },
         hostResult: {
           stake: hostValidated.totalStake,
           payout: hostFinal,
