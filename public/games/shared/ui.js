@@ -8,11 +8,11 @@ export function formatCompact(n) {
   return Number(n || 0).toLocaleString('en-US');
 }
 
-export function createCardEl(card, { isThird = false, dealAnim = true } = {}) {
+export function createCardEl(card, { isThird = false, dealAnim = true, backLabel = 'VP' } = {}) {
   const el = document.createElement('div');
   if (card?.hidden) {
-    el.className = `playing-card back${dealAnim ? ' deal-in' : ''}`;
-    el.textContent = 'VP';
+    el.className = `playing-card back${isThird ? ' third' : ''}${dealAnim ? ' deal-in' : ''}`;
+    if (backLabel) el.textContent = backLabel;
     return el;
   }
   const isRed = card.suit === '♥' || card.suit === '♦';

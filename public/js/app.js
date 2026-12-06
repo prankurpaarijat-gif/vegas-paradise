@@ -102,7 +102,7 @@ function toast(message, isError = false) {
 }
 
 async function apiFetch(url, { method = 'GET', body = null } = {}) {
-  const opts = { method, headers: {} };
+  const opts = { method, cache: 'no-store', headers: {} };
   const token = getAuthToken();
   if (token) {
     opts.headers.Authorization = `Bearer ${token}`;

@@ -365,8 +365,8 @@ export function mount(container, host, game) {
         thirdTargets.forEach((t, k) => {
           schedule(() => {
             host.sound?.playCardSound();
-            const backEl = createCardEl({ hidden: true }, { isThird: true, dealAnim: true });
-            backEl.classList.add('peel-card-back');
+            const backEl = createCardEl({ hidden: true }, { isThird: true, dealAnim: true, backLabel: '' });
+            backEl.classList.add('peel-card-back', 'my-peel-turn');
             const tapTag = document.createElement('span');
             tapTag.className = 'peel-tap-tag';
             tapTag.textContent = 'TAP';
@@ -375,7 +375,8 @@ export function mount(container, host, game) {
 
             if (k === thirdTargets.length - 1) {
               peelPrompt.classList.remove('hidden');
-              peelPrompt.textContent = '👆 Tap the face-down 3rd card(s) to peel & reveal!';
+              peelPrompt.className = 'game-result-banner win';
+              peelPrompt.textContent = '👆 Tap the glowing face-down 3rd card(s) to peel & reveal!';
             }
 
             let peeled = false;

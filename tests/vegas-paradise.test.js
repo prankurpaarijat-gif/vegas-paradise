@@ -727,6 +727,15 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
   });
   assert.equal(badPeel.status, 409);
 
+  // Betting is locked while a 3rd card peel is pending
+  const lockedBet = await invokeHandler(handleRequest, {
+    method: 'POST',
+    url: `/api/multiplayer/room/${baccRoomId}/action`,
+    token: aliceToken,
+    body: { type: 'sync_bets', bets: { player: 10 }, ready: false },
+  });
+  assert.equal(lockedBet.status, 409);
+
   const okPeel = await invokeHandler(handleRequest, {
     method: 'POST',
     url: `/api/multiplayer/room/${baccRoomId}/action`,
@@ -818,7 +827,8 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
     body: { type: 'bet', bet: 100, ready: true },
   });
   assert.equal(bjDealt.status, 200);
-  const st = bjDealt.json().room.state;
+  let st = bjDealt.json().room.state;
+  assert.ok(st.seq >= 2);
   if (st.phase === 'playing') {
     const turnRole = st.turn;
     const activeToken = turnRole === 'host' ? aliceToken : bobToken;
@@ -831,16 +841,34 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
     });
     assert.equal(outOfTurn.status, 409);
 
-    await invokeHandler(handleRequest, {
-      method: 'POST',
-      url: `/api/multiplayer/room/${bjRoomId}/action`,
-      token: activeToken,
-      body: { type: 'stand' },
-    });
-    // Second player stand if still playing
+    // Active player hits repeatedly until done (bust or >= 21) or stands, verifying bust outcome syncs immediately
+    while (st.phase === 'playing' && st.turn === turnRole) {
+      const prevSeq = st.seq;
+      const moveRes = await invokeHandler(handleRequest, {
+        method: 'POST',
+        url: `/api/multiplayer/room/${bjRoomId}/action`,
+        token: activeToken,
+        body: { type: 'hit' },
+      });
+      assert.equal(moveRes.status, 200);
+      st = moveRes.json().room.state;
+      assert.ok(st.seq > prevSeq);
+    }
+    const activeSeatAfter = st[`${turnRole}Seat`];
+    assert.equal(activeSeatAfter.done, true);
+    if (activeSeatAfter.score.total > 21) {
+      assert.equal(activeSeatAfter.outcome, 'bust');
+    }
+
+    // Other player polls and sees exact updated state + seq + outcome before standing
     const checkRoom = (
-      await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${bjRoomId}`, token: bobToken })
+      await invokeHandler(handleRequest, { method: 'GET', url: `/api/multiplayer/room/${bjRoomId}`, token: waitingToken })
     ).json().room;
+    assert.equal(checkRoom.state.seq, st.seq);
+    if (activeSeatAfter.score.total > 21) {
+      assert.equal(checkRoom.state[`${turnRole}Seat`].outcome, 'bust');
+    }
+
     if (checkRoom.state.phase === 'playing') {
       const nextToken = checkRoom.state.turn === 'host' ? aliceToken : bobToken;
       const fin = await invokeHandler(handleRequest, {
@@ -850,6 +878,7 @@ test('Friends multiplayer Baccarat & Blackjack (invite, accept, play, leave ends
         body: { type: 'stand' },
       });
       assert.equal(fin.json().room.state.phase, 'settled');
+      assert.ok(fin.json().room.state.lastRoundSummary);
     }
   }
 

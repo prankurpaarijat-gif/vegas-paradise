@@ -3748,3 +3748,19 @@ body[data-device='phone'] .spectate-slot-cell {
     transform: rotate(90deg) rotateX(0deg) scale(1);
   }
 }
+
+.mp-seat-tag.bust {
+  background: rgba(251, 113, 133, 0.22);
+  color: #fb7185;
+  border-color: rgba(251, 113, 133, 0.65);
+}
+
+.royal-hand-box.is-bust {
+  border-color: rgba(251, 113, 133, 0.72);
+  box-shadow: inset 0 0 20px rgba(251, 113, 133, 0.16);
+}
+
+.royal-bet-grid.peel-locked .royal-spot {
+  opacity: 0.58;
+  cursor: not-allowed;
+}

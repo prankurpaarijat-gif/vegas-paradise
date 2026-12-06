@@ -1,11 +1,17 @@
 import { PointError } from './pointsEngine.js';
 import { buildShoe, computeBaccaratPayout, scoreBlackjackHand } from './gameEngines.js';
 
+async function saveRoomState(store, roomId, state) {
+  state.seq = Number(state.seq || 0) + 1;
+  return store.saveMultiplayerState(roomId, state);
+}
+
 export function createInitialRoomState(gameId) {
   if (gameId === 'golden-baccarat') {
     return {
       gameId: 'golden-baccarat',
       phase: 'betting',
+      seq: 1,
       roundNumber: 1,
       cardsLeft: 416,
       dealSpeed: 'normal',
@@ -19,10 +25,12 @@ export function createInitialRoomState(gameId) {
   return {
     gameId: 'royal-blackjack',
     phase: 'betting',
+    seq: 1,
     roundNumber: 1,
     turn: null,
     shoe: buildShoe(6),
     dealer: [],
+    lastRoundSummary: null,
     hostSeat: {
       bet: 0,
       lastBet: 0,
@@ -154,12 +162,18 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
   const otherKey = seatKey === 'hostSeat' ? 'guestSeat' : 'hostSeat';
   const state = JSON.parse(JSON.stringify(room.state || createInitialRoomState('golden-baccarat')));
   const actionType = String(body.type || 'place_bet');
+  const hasPendingPeel = Boolean(
+    state.phase === 'result' && state.lastDeal?.revealState && !state.lastDeal.revealState.done
+  );
 
   if (actionType === 'next_round') {
+    if (hasPendingPeel) {
+      throw new PointError('PEEL_PENDING', 'Peel the 3rd card first before starting the next round', 409);
+    }
     state.phase = 'betting';
     state.hostSeat.ready = false;
     state.guestSeat.ready = false;
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
@@ -169,7 +183,7 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
       throw new PointError('INVALID_SPEED', 'Speed must be slow, normal, or fast');
     }
     state.dealSpeed = speed;
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
@@ -208,11 +222,15 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
       state.road = [...(state.road || []), state.lastDeal.outcome].slice(-28);
     }
 
-    const saved = await store.saveMultiplayerState(room.id, state);
-    return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
+    const saved = await saveRoomState(store, room.id, state);
+    const snap = done ? await store.getSnapshot(userId) : null;
+    return { room: sanitizeRoomForViewer(saved, userId), snapshot: snap };
   }
 
   if (actionType === 'place_bet' || actionType === 'sync_bets') {
+    if (hasPendingPeel) {
+      throw new PointError('PEEL_PENDING', 'Peel the 3rd card first before placing next bets', 409);
+    }
     if (state.phase === 'result') {
       state.phase = 'betting';
       state[otherKey].ready = false;
@@ -312,7 +330,7 @@ export async function handleBaccaratRoomAction({ room, userId, body, game, store
       state.guestSeat = { bets: {}, lastBets: { ...guestValidated.bets }, ready: false };
     }
 
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: viewerSnapshot };
   }
 
@@ -335,7 +353,10 @@ function resolveBlackjackOutcome(hand, doubled, dealerCards) {
 }
 
 async function settleMultiplayerBlackjack({ state, room, store, viewerId }) {
-  while (scoreBlackjackHand(state.dealer).total < 17) {
+  const anyPlayerAlive =
+    scoreBlackjackHand(state.hostSeat.hand).total <= 21 ||
+    scoreBlackjackHand(state.guestSeat.hand).total <= 21;
+  while (anyPlayerAlive && scoreBlackjackHand(state.dealer).total < 17) {
     if (!state.shoe || state.shoe.length < 5) state.shoe = buildShoe(6);
     state.dealer.push(state.shoe.pop());
   }
@@ -386,6 +407,15 @@ async function settleMultiplayerBlackjack({ state, room, store, viewerId }) {
 
   state.phase = 'settled';
   state.turn = null;
+  state.lastRoundSummary = {
+    roundNumber: state.roundNumber || 1,
+    hostOutcome: state.hostSeat.outcome,
+    hostPayout: state.hostSeat.payout,
+    hostBet: state.hostSeat.bet,
+    guestOutcome: state.guestSeat.outcome,
+    guestPayout: state.guestSeat.payout,
+    guestBet: state.guestSeat.bet,
+  };
 
   const mySettle = viewerId === room.host.id ? hostSettle : guestSettle;
   return mySettle ? mySettle.snapshot : await store.getSnapshot(viewerId);
@@ -428,7 +458,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
         tierMultiplier: 1,
       };
     }
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: null };
   }
 
@@ -496,6 +526,8 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
 
       state.hostSeat.done = hScore.total === 21 || dScore.isBlackjack;
       state.guestSeat.done = gScore.total === 21 || dScore.isBlackjack;
+      if (hScore.isBlackjack) state.hostSeat.outcome = 'blackjack';
+      if (gScore.isBlackjack) state.guestSeat.outcome = 'blackjack';
       state.hostSeat.ready = false;
       state.guestSeat.ready = false;
 
@@ -507,7 +539,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       }
     }
 
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: viewerSnapshot };
   }
 
@@ -533,13 +565,20 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       seat.doubled = true;
       seat.hand.push(state.shoe.pop());
       seat.done = true;
+      seat.outcome = scoreBlackjackHand(seat.hand).total > 21 ? 'bust' : 'stand';
     } else if (actionType === 'hit') {
       seat.hand.push(state.shoe.pop());
-      if (scoreBlackjackHand(seat.hand).total >= 21) {
+      const sc = scoreBlackjackHand(seat.hand);
+      if (sc.total > 21) {
         seat.done = true;
+        seat.outcome = 'bust';
+      } else if (sc.total === 21) {
+        seat.done = true;
+        seat.outcome = '21';
       }
     } else {
       seat.done = true;
+      seat.outcome = 'stand';
     }
 
     if (state.hostSeat.done && state.guestSeat.done) {
@@ -548,7 +587,7 @@ export async function handleBlackjackRoomAction({ room, userId, body, game, stor
       state.turn = state[otherKey].done ? null : otherRole;
     }
 
-    const saved = await store.saveMultiplayerState(room.id, state);
+    const saved = await saveRoomState(store, room.id, state);
     return { room: sanitizeRoomForViewer(saved, userId), snapshot: viewerSnapshot };
   }
 
