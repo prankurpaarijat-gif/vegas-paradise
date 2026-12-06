@@ -116,7 +116,7 @@ async function apiFetch(url, { method = 'GET', body = null } = {}) {
   return data;
 }
 
-const VALID_VIEWS = new Set(['lobby', 'games', 'cashier', 'leaderboard', 'friends', 'vip', 'ledger']);
+const VALID_VIEWS = new Set(['lobby', 'games', 'play', 'cashier', 'leaderboard', 'friends', 'vip', 'ledger']);
 
 const gameHost = new VegasGameHost({
   apiFetch,
@@ -170,16 +170,26 @@ function applyStatePayload(payload) {
 }
 
 function switchView(viewId, updateHash = true) {
-  const target = VALID_VIEWS.has(viewId) ? viewId : 'lobby';
+  const prevView = state.activeView;
+  let target = VALID_VIEWS.has(viewId) ? viewId : 'lobby';
+  if (target === 'play' && !gameHost.getActiveGameId()) {
+    target = 'games';
+  }
+  if (prevView === 'play' && target !== 'play') {
+    gameHost.unmount();
+    const mountEl = document.getElementById('game-stage-mount');
+    if (mountEl) mountEl.textContent = '';
+  }
   state.activeView = target;
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.id === `view-${target}`);
   });
+  const navHighlight = target === 'play' ? 'games' : target;
   document.querySelectorAll('.nav-item').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === target);
+    btn.classList.toggle('active', btn.dataset.view === navHighlight);
   });
   document.querySelectorAll('.phone-nav-item[data-view]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.view === target);
+    btn.classList.toggle('active', btn.dataset.view === navHighlight);
   });
   document.getElementById('sidebar').classList.remove('open');
   if (updateHash && window.location.hash !== `#${target}`) {
@@ -308,14 +318,25 @@ function renderLobby() {
 }
 
 async function launchGame(game) {
-  switchView('games');
   const mountEl = document.getElementById('game-stage-mount');
-  const toolbar = document.getElementById('game-stage-toolbar');
-  const shell = document.getElementById('game-stage-shell');
-  mountEl.classList.remove('stage-placeholder');
-  toolbar.classList.remove('hidden');
+  const titleEl = document.getElementById('play-game-title');
+  const metaEl = document.getElementById('play-game-meta');
+  if (titleEl) titleEl.textContent = game.name;
+  if (metaEl) metaEl.textContent = `${game.category} · RTP ${game.plannedRtp}`;
+
+  // Switch straight to dedicated Play view (keep state clean until mountGame sets _activeGameId)
+  state.activeView = 'play';
+  document.querySelectorAll('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-play'));
+  document.querySelectorAll('.nav-item, .phone-nav-item[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.view === 'games');
+  });
+  document.getElementById('sidebar').classList.remove('open');
+  if (window.location.hash !== '#play') {
+    history.replaceState(null, '', '#play');
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
   mountEl.innerHTML = `<div class="stage-loading-skeleton"><div class="stage-spinner"></div><div>Opening <strong>${game.name}</strong>...</div></div>`;
-  shell.scrollIntoView({ behavior: 'smooth', block: 'start' });
   try {
     await gameHost.mountGame(game, mountEl);
   } catch (err) {
@@ -326,13 +347,10 @@ async function launchGame(game) {
 
 function leaveGameStage() {
   gameHost.unmount();
-  document.getElementById('game-stage-toolbar').classList.add('hidden');
   const mountEl = document.getElementById('game-stage-mount');
-  mountEl.className = 'stage-placeholder';
-  mountEl.innerHTML =
-    '<div class="stage-badge">VEGAS PARADISE GAME STAGE</div>' +
-    '<h3>Select Any Live Game Below to Play</h3>' +
-    '<p class="muted">Slots, Wheel of Fortune, Roulette, Blackjack, Royal Vegas Baccarat, Craps, Mines, Plinko, Crash, Keno &amp; Hi-Lo.</p>';
+  if (mountEl) mountEl.textContent = '';
+  switchView('games');
+  window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
 function renderGameGrid(container, gamesList) {

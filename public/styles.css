@@ -1157,13 +1157,46 @@ select:focus {
   border: 1px dashed rgba(212, 175, 55, 0.35);
 }
 
+.stage-shell-full {
+  min-height: calc(100vh - 140px);
+}
+
 .stage-toolbar {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
   margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.stage-toolbar-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.stage-game-title {
+  font-size: 0.96rem;
+  color: var(--gold-bright);
+}
+
+.stage-game-meta {
+  font-size: 0.78rem;
+}
+
+.quit-game-btn {
+  border-color: rgba(251, 113, 133, 0.45);
+  color: #fda4af;
+}
+
+.quit-game-btn:hover {
+  background: rgba(251, 113, 133, 0.16);
+  border-color: #fb7185;
+  color: #fff;
 }
 
 .stage-toolbar.hidden {

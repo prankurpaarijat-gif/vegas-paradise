@@ -229,14 +229,14 @@
             <div id="lobby-games-preview" class="games-grid"></div>
           </section>
 
-          <!-- VIEW: GAME LOUNGE -->
+          <!-- VIEW: GAME LOUNGE (OPTIONS SCREEN) -->
           <section id="view-games" class="view">
             <div class="section-head wrap">
               <div>
                 <span class="eyebrow">PLAYABLE CASINO FLOOR · POKER COMING SOON</span>
                 <h2>Game Lounge</h2>
                 <p class="muted">
-                  Launch Slots, Blackjack, Roulette, Crash, or Baccarat right in the stage below. Paradise Hold’em remains on waitlist.
+                  Choose any live suite below to launch its dedicated game table. Paradise Hold’em remains on waitlist.
                 </p>
               </div>
               <div id="game-category-filters" class="filter-pills">
@@ -251,22 +251,24 @@
               </div>
             </div>
 
-            <!-- Live Game Stage -->
-            <div id="game-stage-shell" class="stage-shell">
-              <div id="game-stage-toolbar" class="stage-toolbar hidden">
-                <span class="stage-live-indicator">● LIVE SESSION</span>
-                <button id="close-stage-btn" class="btn btn-ghost btn-sm" type="button">Leave Table</button>
-              </div>
-              <div id="game-stage-mount" class="stage-placeholder">
-                <div class="stage-badge">VEGAS PARADISE GAME STAGE</div>
-                <h3>Select Any Live Game Below to Play</h3>
-                <p class="muted">
-                  Slots, Wheel of Fortune, Roulette, Blackjack, Royal Vegas Baccarat, Craps, Mines, Plinko, Crash, Keno &amp; Hi-Lo.
-                </p>
-              </div>
-            </div>
-
             <div id="games-catalog-grid" class="games-grid"></div>
+          </section>
+
+          <!-- VIEW: DEDICATED GAME PLAY WINDOW -->
+          <section id="view-play" class="view">
+            <div id="game-stage-shell" class="stage-shell stage-shell-full">
+              <div id="game-stage-toolbar" class="stage-toolbar">
+                <div class="stage-toolbar-left">
+                  <span class="stage-live-indicator">● LIVE SESSION</span>
+                  <strong id="play-game-title" class="stage-game-title">Vegas Table</strong>
+                  <span id="play-game-meta" class="muted stage-game-meta"></span>
+                </div>
+                <button id="close-stage-btn" class="btn btn-outline btn-sm quit-game-btn" type="button">
+                  ← Quit to Games
+                </button>
+              </div>
+              <div id="game-stage-mount"></div>
+            </div>
           </section>
 
           <!-- VIEW: CASHIER & VAULT -->

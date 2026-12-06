@@ -381,6 +381,8 @@ test('HTTP play routes execute all 11 active games, remove SDK tab, and keep Pok
   assert.equal(html.includes('settings-modal'), true);
   assert.equal(html.includes('hdr-tier-buff-btn'), true);
   assert.equal(html.includes('phone-bottom-nav'), true);
+  assert.equal(html.includes('id="view-play"'), true);
+  assert.equal(html.includes('Quit to Games'), true);
 });
 
 test('Tier Buff multiplies winning payouts by VIP multiplier while keeping losses unchanged', async () => {
