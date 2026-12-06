@@ -168,3 +168,15 @@ create policy "Own friendships read" on public.vp_friendships
   for select
   to authenticated
   using ((select auth.uid()) = from_user_id or (select auth.uid()) = to_user_id);
+
+-- 6. Active Serverless Game Rounds (service_role only; keeps hidden mines/hole cards/crash points private)
+create table if not exists public.vp_rounds (
+  id text primary key,
+  user_id uuid not null references public.vp_profiles(id) on delete cascade,
+  game_id text not null,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_vp_rounds_user_game on public.vp_rounds (user_id, game_id);
+alter table public.vp_rounds enable row level security;

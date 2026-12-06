@@ -701,4 +701,27 @@ export class SupabaseStore {
       snapshot: await this.getSnapshot(fromUserId),
     };
   }
+
+  async saveRound(roundId, userId, gameId, stateObj) {
+    if (!roundId || !stateObj) return;
+    await this._rest('/vp_rounds?on_conflict=id', {
+      method: 'POST',
+      prefer: 'resolution=merge-duplicates',
+      body: {
+        id: roundId,
+        user_id: userId,
+        game_id: gameId,
+        state: stateObj,
+        updated_at: new Date().toISOString(),
+      },
+    });
+  }
+
+  async loadRound(roundId, userId) {
+    if (!roundId) return null;
+    const rows = await this._rest(
+      `/vp_rounds?id=eq.${encodeURIComponent(roundId)}&user_id=eq.${encodeURIComponent(userId)}&select=state`
+    );
+    return rows?.[0]?.state || null;
+  }
 }

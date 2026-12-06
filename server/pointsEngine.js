@@ -778,4 +778,12 @@ export class PointsEngine {
       snapshot: this.getSnapshot(fromUserId),
     };
   }
+
+  saveRound(_roundId, _userId, _gameId, _stateObj) {
+    // Local mode keeps active rounds directly in engine memory maps.
+  }
+
+  loadRound(_roundId, _userId) {
+    return null;
+  }
 }

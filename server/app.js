@@ -42,6 +42,16 @@ function sendJson(res, status, payload) {
 }
 
 function readJsonBody(req, maxBytes = 64 * 1024) {
+  if (req.body !== undefined) {
+    if (typeof req.body === 'string') {
+      try {
+        return Promise.resolve(req.body ? JSON.parse(req.body) : {});
+      } catch {
+        return Promise.reject(new PointError('INVALID_JSON', 'Malformed JSON body', 400));
+      }
+    }
+    return Promise.resolve(req.body || {});
+  }
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -402,6 +412,7 @@ export function createHandler({
         requirePlayable('royal-blackjack', bet);
         await store.placeWager({ gameId: 'royal-blackjack', amount: bet }, userId);
         const round = blackjackEngine.startRound({ profileId: userId, bet });
+        await store.saveRound(round.roundId, userId, 'royal-blackjack', blackjackEngine.rounds.get(round.roundId));
         const final =
           round.settled && round.payout > 0
             ? await store.settlePayout({ gameId: 'royal-blackjack', amount: round.payout, roundId: round.roundId }, userId)
@@ -414,11 +425,16 @@ export function createHandler({
         requirePlayable('royal-blackjack');
         const action = String(body.action || '');
         const roundId = String(body.roundId || '');
+        if (!blackjackEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) blackjackEngine.rounds.set(roundId, saved);
+        }
         if (action === 'double') {
           const extraBet = blackjackEngine.prepareDouble({ roundId, profileId: userId });
           await store.placeWager({ gameId: 'royal-blackjack', amount: extraBet, roundId }, userId);
         }
         const round = blackjackEngine.act({ roundId, profileId: userId, action });
+        await store.saveRound(roundId, userId, 'royal-blackjack', blackjackEngine.rounds.get(roundId));
         const final =
           round.settled && round.payout > 0
             ? await store.settlePayout({ gameId: 'royal-blackjack', amount: round.payout, roundId: round.roundId }, userId)
@@ -449,13 +465,19 @@ export function createHandler({
           bet,
           autoCashout: body.autoCashout ?? null,
         });
+        await store.saveRound(round.roundId, userId, 'skyline-crash', crashEngine.rounds.get(round.roundId));
         return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
       }
 
       if (method === 'GET' && pathname === '/api/play/skyline-crash/status') {
         requirePlayable('skyline-crash');
         const roundId = url.searchParams.get('roundId') || '';
+        if (!crashEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) crashEngine.rounds.set(roundId, saved);
+        }
         const status = crashEngine.getStatus(roundId, userId);
+        await store.saveRound(roundId, userId, 'skyline-crash', crashEngine.rounds.get(roundId));
         if (status.needsSettlement && status.payout > 0) {
           await store.settlePayout({ gameId: 'skyline-crash', amount: status.payout, roundId }, userId);
           delete status.needsSettlement;
@@ -466,7 +488,13 @@ export function createHandler({
       if (method === 'POST' && pathname === '/api/play/skyline-crash/cashout') {
         const body = await readJsonBody(req);
         requirePlayable('skyline-crash');
-        const round = crashEngine.cashout(String(body.roundId || ''), userId);
+        const roundId = String(body.roundId || '');
+        if (!crashEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) crashEngine.rounds.set(roundId, saved);
+        }
+        const round = crashEngine.cashout(roundId, userId);
+        await store.saveRound(roundId, userId, 'skyline-crash', crashEngine.rounds.get(roundId));
         const final =
           round.status === 'cashed_out' && round.payout > 0
             ? await store.settlePayout({ gameId: 'skyline-crash', amount: round.payout, roundId: round.roundId }, userId)
@@ -518,6 +546,11 @@ export function createHandler({
 
       if (method === 'GET' && pathname === '/api/play/vegas-craps/state') {
         requirePlayable('vegas-craps');
+        const crapsKey = `craps:${userId}`;
+        if (!crapsEngine.tables.has(userId)) {
+          const saved = await store.loadRound(crapsKey, userId);
+          if (saved) crapsEngine.tables.set(userId, saved);
+        }
         return sendJson(res, 200, { ok: true, ...crapsEngine.getTable(userId) });
       }
 
@@ -532,8 +565,14 @@ export function createHandler({
             `Total craps stake must be between ${game.minBet} and ${game.maxBet} PP`
           );
         }
+        const crapsKey = `craps:${userId}`;
+        if (!crapsEngine.tables.has(userId)) {
+          const saved = await store.loadRound(crapsKey, userId);
+          if (saved) crapsEngine.tables.set(userId, saved);
+        }
         await store.placeWager({ gameId: 'vegas-craps', amount: totalStake }, userId);
         const result = crapsEngine.roll({ profileId: userId, bets: rawBets });
+        await store.saveRound(crapsKey, userId, 'vegas-craps', crapsEngine.getTable(userId));
         const final =
           result.payout > 0
             ? await store.settlePayout({ gameId: 'vegas-craps', amount: result.payout }, userId)
@@ -551,16 +590,39 @@ export function createHandler({
           bet,
           mines: Number(body.mines || 3),
         });
+        const memRound = minesEngine.rounds.get(round.roundId);
+        await store.saveRound(round.roundId, userId, 'paradise-mines', {
+          ...memRound,
+          mineSet: Array.from(memRound.mineSet),
+          revealed: Array.from(memRound.revealed),
+        });
         return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
       }
 
       if (method === 'POST' && pathname === '/api/play/paradise-mines/pick') {
         const body = await readJsonBody(req);
         requirePlayable('paradise-mines');
+        const roundId = String(body.roundId || '');
+        if (!minesEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) {
+            minesEngine.rounds.set(roundId, {
+              ...saved,
+              mineSet: new Set(saved.mineSet),
+              revealed: new Set(saved.revealed),
+            });
+          }
+        }
         const round = minesEngine.pick({
-          roundId: String(body.roundId || ''),
+          roundId,
           profileId: userId,
           tileIndex: Number(body.tileIndex),
+        });
+        const memRound = minesEngine.rounds.get(roundId);
+        await store.saveRound(roundId, userId, 'paradise-mines', {
+          ...memRound,
+          mineSet: Array.from(memRound.mineSet),
+          revealed: Array.from(memRound.revealed),
         });
         const final =
           round.status === 'cashed_out' && round.payout > 0
@@ -572,7 +634,24 @@ export function createHandler({
       if (method === 'POST' && pathname === '/api/play/paradise-mines/cashout') {
         const body = await readJsonBody(req);
         requirePlayable('paradise-mines');
-        const round = minesEngine.cashout({ roundId: String(body.roundId || ''), profileId: userId });
+        const roundId = String(body.roundId || '');
+        if (!minesEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) {
+            minesEngine.rounds.set(roundId, {
+              ...saved,
+              mineSet: new Set(saved.mineSet),
+              revealed: new Set(saved.revealed),
+            });
+          }
+        }
+        const round = minesEngine.cashout({ roundId, profileId: userId });
+        const memRound = minesEngine.rounds.get(roundId);
+        await store.saveRound(roundId, userId, 'paradise-mines', {
+          ...memRound,
+          mineSet: Array.from(memRound.mineSet),
+          revealed: Array.from(memRound.revealed),
+        });
         const final =
           round.payout > 0
             ? await store.settlePayout({ gameId: 'paradise-mines', amount: round.payout, roundId: round.roundId }, userId)
@@ -612,24 +691,37 @@ export function createHandler({
         requirePlayable('paradise-hilo', bet);
         const wagerRes = await store.placeWager({ gameId: 'paradise-hilo', amount: bet }, userId);
         const round = hiloEngine.startRound({ profileId: userId, bet });
+        await store.saveRound(round.roundId, userId, 'paradise-hilo', hiloEngine.rounds.get(round.roundId));
         return sendJson(res, 200, { ok: true, round, snapshot: wagerRes.snapshot });
       }
 
       if (method === 'POST' && pathname === '/api/play/paradise-hilo/guess') {
         const body = await readJsonBody(req);
         requirePlayable('paradise-hilo');
+        const roundId = String(body.roundId || '');
+        if (!hiloEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) hiloEngine.rounds.set(roundId, saved);
+        }
         const round = hiloEngine.guess({
-          roundId: String(body.roundId || ''),
+          roundId,
           profileId: userId,
           choice: String(body.choice || ''),
         });
+        await store.saveRound(roundId, userId, 'paradise-hilo', hiloEngine.rounds.get(roundId));
         return sendJson(res, 200, { ok: true, round, snapshot: await store.getSnapshot(userId) });
       }
 
       if (method === 'POST' && pathname === '/api/play/paradise-hilo/cashout') {
         const body = await readJsonBody(req);
         requirePlayable('paradise-hilo');
-        const round = hiloEngine.cashout({ roundId: String(body.roundId || ''), profileId: userId });
+        const roundId = String(body.roundId || '');
+        if (!hiloEngine.rounds.has(roundId)) {
+          const saved = await store.loadRound(roundId, userId);
+          if (saved) hiloEngine.rounds.set(roundId, saved);
+        }
+        const round = hiloEngine.cashout({ roundId, profileId: userId });
+        await store.saveRound(roundId, userId, 'paradise-hilo', hiloEngine.rounds.get(roundId));
         const final =
           round.payout > 0
             ? await store.settlePayout({ gameId: 'paradise-hilo', amount: round.payout, roundId: round.roundId }, userId)
